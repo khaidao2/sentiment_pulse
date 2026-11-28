@@ -1,0 +1,20 @@
+# YTU Ops production (KAN-31). MANUAL SYNC on purpose: there is no syncPolicy.automated, so a
+# merge only makes the Application appear as OutOfSync. Deploying needs BA sign-off (KAN-30),
+# the owner's go-ahead and a person running the sync. Do not add automated sync.
+# No resources-finalizer either: deleting this Application must not delete production data.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ytu-prod
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: 'https://github.com/khaidao2/sentiment_pulse'
+    targetRevision: HEAD
+    path: platform-gitops/manifests
+    directory:
+      include: 'ytu-prod*.yaml'
+  destination:
+    server: 'https://kubernetes.default.svc'
+    namespace: ytu-prod
