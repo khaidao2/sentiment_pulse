@@ -102,7 +102,7 @@ spec:
             # Discuss chat (KAN-29): the channel id printed by scripts/ytu_staging_odoo_seed.py.
             # The agent refuses to start on anything but a positive integer.
             - name: YTU_CHAT_CHANNEL_ID
-              value: CHANNEL_ID_TBD
+              value: "3"
             # POST /api/search (KAN-12) over the corpus shipped in the image.
             - name: YTU_SEARCH_CORPUS_DIR
               value: /app/data/search/corpus-v2
@@ -409,7 +409,7 @@ spec:
             # Discuss chat (KAN-29). Stream id and the key of its service user come from
             # scripts/ytu_staging_odoo_seed.py.
             - name: YTU_CHAT_STREAM
-              value: STREAM_ID_TBD
+              value: "1"
             - name: YTU_CHAT_KEY
               valueFrom:
                 secretKeyRef: {name: discuss-adapter-chat-credentials, key: chat-api-key}
