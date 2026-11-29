@@ -100,6 +100,17 @@ spec:
             # permission-scoped tools); any failure falls back to the fixed flow's reply.
             - name: YTU_AGENT_LOOP
               value: "enabled"
+            # KAN-17 (#83 successor): run each loop turn in omp with the `ytu` CLI as its only tool
+            # and `ytu-guard` as its pre-tool hook; the door in the agent is the boundary. Unset
+            # YTU_AGENT_HARNESS to go back to the in-process loop.
+            - name: YTU_AGENT_HARNESS
+              value: omp
+            - name: YTU_HARNESS_MODEL
+              value: deepseek-flash
+            - name: YTU_HARNESS_GATEWAY_URL
+              value: https://api.deepseek.com
+            - name: YTU_HARNESS_KEY_FILE
+              value: /run/secrets/harness/deepseek-api-key
             - name: YTU_DEEPSEEK_API_KEY
               valueFrom:
                 secretKeyRef: {name: agent-model-credentials, key: deepseek-api-key}
@@ -139,7 +150,7 @@ spec:
             periodSeconds: 30
           resources:
             requests: {cpu: 50m, memory: 512Mi}
-            limits: {cpu: 500m, memory: 1536Mi}
+            limits: {cpu: "1", memory: 2560Mi} # + one omp process per chat turn
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -150,6 +161,9 @@ spec:
               mountPath: /tmp
             - name: models
               mountPath: /models
+              readOnly: true
+            - name: harness-key
+              mountPath: /run/secrets/harness
               readOnly: true
         # Signs people in through Keycloak (realm data-platform, client ytu-staging) and is the
         # only way in from outside the pod: it overwrites X-Forwarded-User and -Groups, which
@@ -201,10 +215,15 @@ spec:
       volumes:
         - name: tmp
           emptyDir:
-            sizeLimit: 64Mi
+            sizeLimit: 512Mi # each harness turn gets a temporary HOME here
         - name: models
           emptyDir:
             sizeLimit: 1Gi
+        - name: harness-key
+          secret:
+            secretName: agent-model-credentials
+            items: [{key: deepseek-api-key, path: deepseek-api-key}]
+            defaultMode: 0400
 ---
 apiVersion: v1
 kind: Service
