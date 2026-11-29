@@ -103,8 +103,11 @@ spec:
             # KAN-17 (#83 successor): run each loop turn in omp with the `ytu` CLI as its only tool
             # and `ytu-guard` as its pre-tool hook; the door in the agent is the boundary. Unset
             # YTU_AGENT_HARNESS to go back to the in-process loop.
+            # Off again (2026-11-29): omp turns took 12-21 s on staging and timed out at 20 s,
+            # against 1-3 s for the in-process loop with the same tools and guards. Set it to
+            # "omp" to try the harness again.
             - name: YTU_AGENT_HARNESS
-              value: omp
+              value: ""
             - name: YTU_HARNESS_MODEL
               value: deepseek-flash
             - name: YTU_HARNESS_GATEWAY_URL
