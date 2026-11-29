@@ -44,8 +44,11 @@ postgresql:
   auth:
     database: bitnami_keycloak
     username: bn_keycloak
-    password: DjDN3dzzvq
-    postgresPassword: CsxYT9n2L9
+    # Passwords live in the SealedSecret keycloak-postgresql-credentials
+    # (manifests/keycloak-postgresql-sealed-secret.yaml), keys `password` (bn_keycloak) and
+    # `postgres-password` (postgres). They were in plaintext here in a public repo until
+    # 2026-11-29 and were rotated in the database when they moved.
+    existingSecret: keycloak-postgresql-credentials
   primary:
     nodeSelector:
       kubernetes.io/hostname: khaibaai

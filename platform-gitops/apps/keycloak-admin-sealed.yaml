@@ -26,7 +26,7 @@ spec:
     targetRevision: HEAD
     path: platform-gitops/manifests
     directory:
-      include: 'keycloak-admin-sealed-secret.yaml'
+      include: 'keycloak-*-sealed-secret.yaml'
   destination:
     server: 'https://kubernetes.default.svc'
     namespace: keycloak
