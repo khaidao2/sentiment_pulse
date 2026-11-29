@@ -10,6 +10,17 @@ admin:
 envFromSecrets:
   - name: grafana-oauth-sealed
   - name: grafana-clickhouse-ds-sealed
+  # TODO(KAN-29): create this SealedSecret
+  # (platform-gitops/manifests/grafana-smtp-sealed-secret.yaml) with keys GF_SMTP_ENABLED,
+  # GF_SMTP_HOST, GF_SMTP_USER, GF_SMTP_PASSWORD, GF_SMTP_FROM_ADDRESS and YTU_ALERT_EMAIL.
+  # Optional so Grafana starts without it; until then no alert email is sent.
+  - name: grafana-smtp-sealed
+    optional: true
+
+# Grafana refuses to start on an email contact point with an empty address. The chart puts this
+# Secret first in envFrom, so YTU_ALERT_EMAIL from grafana-smtp-sealed overrides the placeholder.
+envRenderSecret:
+  YTU_ALERT_EMAIL: alert-address-not-set
 
 # Restart Grafana when either of those Secrets changes. Load bearing, and it
 # was missing: envFromSecrets becomes env vars, which are read once at process
@@ -18,7 +29,7 @@ envFromSecrets:
 # Keycloak until someone restarted it by hand. Same failure the cloudflared
 # ConfigMap had, same fix.
 annotations:
-  secret.reloader.stakater.com/reload: "grafana-oauth-sealed,grafana-clickhouse-ds-sealed"
+  secret.reloader.stakater.com/reload: "grafana-oauth-sealed,grafana-clickhouse-ds-sealed,grafana-smtp-sealed"
 
 persistence:
   enabled: true
@@ -73,6 +84,133 @@ datasources:
         tlsSkipVerify: false
       secureJsonData:
         password: $CH_DATASOURCE_PASSWORD
+
+# KAN-29: YTU alerts, delivered by email. Each rule names its receiver, so the notification
+# policy tree (and any alert configured elsewhere) is left alone.
+# Grafana expands $YTU_ALERT_EMAIL from the environment when it loads this.
+alerting:
+  ytu-contact-points.yaml:
+    apiVersion: 1
+    contactPoints:
+      - orgId: 1
+        name: ytu-ops-email
+        receivers:
+          - uid: ytu-ops-email
+            type: email
+            settings:
+              addresses: $YTU_ALERT_EMAIL
+  ytu-rules.yaml:
+    apiVersion: 1
+    groups:
+      - orgId: 1
+        name: ytu-ops
+        folder: YTU Ops
+        interval: 1m
+        rules:
+          - uid: ytu-approval-store-down
+            title: YTU approval store down
+            condition: B
+            for: 5m
+            noDataState: OK
+            execErrState: Error
+            annotations:
+              summary: The agent cannot read the runtime database.
+            notification_settings:
+              receiver: ytu-ops-email
+            data:
+              - refId: A
+                datasourceUid: PBFA97CFB590B2093
+                relativeTimeRange: {from: 600, to: 0}
+                model:
+                  refId: A
+                  instant: true
+                  expr: 'min(ytu_approval_store_up{namespace="ytu-staging"})'
+              - refId: B
+                datasourceUid: __expr__
+                model:
+                  refId: B
+                  type: threshold
+                  expression: A
+                  conditions:
+                    - evaluator: {type: lt, params: [1]}
+          - uid: ytu-approval-waiting-too-long
+            title: YTU approval waiting over 4h
+            condition: B
+            for: 5m
+            noDataState: OK
+            execErrState: Error
+            annotations:
+              summary: A case has waited more than 4 hours for a person.
+            notification_settings:
+              receiver: ytu-ops-email
+            data:
+              - refId: A
+                datasourceUid: PBFA97CFB590B2093
+                relativeTimeRange: {from: 600, to: 0}
+                model:
+                  refId: A
+                  instant: true
+                  expr: 'max by (role) (ytu_approval_oldest_wait_seconds{namespace="ytu-staging"})'
+              - refId: B
+                datasourceUid: __expr__
+                model:
+                  refId: B
+                  type: threshold
+                  expression: A
+                  conditions:
+                    - evaluator: {type: gt, params: [14400]}
+          - uid: ytu-agent-errors
+            title: YTU agent errors
+            condition: B
+            for: 10m
+            noDataState: OK
+            execErrState: Error
+            annotations:
+              summary: Dispatches unresolved or rejected, or unhandled exceptions, for 10 minutes.
+            notification_settings:
+              receiver: ytu-ops-email
+            data:
+              - refId: A
+                datasourceUid: PBFA97CFB590B2093
+                relativeTimeRange: {from: 600, to: 0}
+                model:
+                  refId: A
+                  instant: true
+                  expr: 'sum(rate(ytu_agent_errors_total{namespace="ytu-staging"}[5m]))'
+              - refId: B
+                datasourceUid: __expr__
+                model:
+                  refId: B
+                  type: threshold
+                  expression: A
+                  conditions:
+                    - evaluator: {type: gt, params: [0]}
+          - uid: ytu-agent-down
+            title: YTU agent target down
+            condition: B
+            for: 5m
+            noDataState: Alerting
+            execErrState: Error
+            annotations:
+              summary: Prometheus cannot scrape the agent.
+            notification_settings:
+              receiver: ytu-ops-email
+            data:
+              - refId: A
+                datasourceUid: PBFA97CFB590B2093
+                relativeTimeRange: {from: 600, to: 0}
+                model:
+                  refId: A
+                  instant: true
+                  expr: 'sum(up{namespace="ytu-staging",app_kubernetes_io_name="agent"}) or vector(0)'
+              - refId: B
+                datasourceUid: __expr__
+                model:
+                  refId: B
+                  type: threshold
+                  expression: A
+                  conditions:
+                    - evaluator: {type: lt, params: [1]}
 
 dashboardProviders:
   dashboardproviders.yaml:
@@ -434,6 +572,385 @@ dashboards:
                   "refId": "A",
                   "expr": "max by (role) (ytu_approval_oldest_wait_seconds{namespace=\"ytu-staging\"})",
                   "legendFormat": "{{role}}"
+                }
+              ]
+            }
+          ]
+        }
+
+    # KAN-29: cases, approvals, errors, response time and model cost. Service health and
+    # resource use stay on 'YTU Ops staging' above.
+    ytu-ops:
+      json: |-
+        {
+          "schemaVersion": 39,
+          "title": "YTU Ops",
+          "uid": "ytu-ops",
+          "tags": [
+            "ytu-ops",
+            "staging"
+          ],
+          "timezone": "browser",
+          "editable": true,
+          "refresh": "30s",
+          "time": {
+            "from": "now-24h",
+            "to": "now"
+          },
+          "panels": [
+            {
+              "id": 1,
+              "type": "stat",
+              "title": "Approval store",
+              "datasource": "Prometheus",
+              "gridPos": {
+                "x": 0,
+                "y": 0,
+                "w": 6,
+                "h": 8
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "short",
+                  "mappings": [
+                    {
+                      "type": "value",
+                      "options": {
+                        "0": {
+                          "text": "DOWN",
+                          "color": "red"
+                        },
+                        "1": {
+                          "text": "UP",
+                          "color": "green"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "overrides": []
+              },
+              "targets": [
+                {
+                  "refId": "A",
+                  "expr": "min(ytu_approval_store_up{namespace=\"ytu-staging\"})",
+                  "legendFormat": "store up"
+                }
+              ],
+              "options": {
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ]
+                },
+                "colorMode": "background"
+              }
+            },
+            {
+              "id": 2,
+              "type": "stat",
+              "title": "Model cost, last 24h",
+              "datasource": "Prometheus",
+              "gridPos": {
+                "x": 6,
+                "y": 0,
+                "w": 6,
+                "h": 8
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "currencyUSD",
+                  "decimals": 4
+                },
+                "overrides": []
+              },
+              "targets": [
+                {
+                  "refId": "A",
+                  "expr": "sum(increase(ytu_model_cost_usd_total{namespace=\"ytu-staging\"}[1d]))",
+                  "legendFormat": "USD"
+                }
+              ],
+              "options": {
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ]
+                },
+                "colorMode": "background"
+              }
+            },
+            {
+              "id": 3,
+              "type": "stat",
+              "title": "Model price",
+              "datasource": "Prometheus",
+              "gridPos": {
+                "x": 12,
+                "y": 0,
+                "w": 6,
+                "h": 8
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "short",
+                  "mappings": [
+                    {
+                      "type": "value",
+                      "options": {
+                        "0": {
+                          "text": "NOT SET: cost not counted",
+                          "color": "orange"
+                        },
+                        "1": {
+                          "text": "set",
+                          "color": "green"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "overrides": []
+              },
+              "targets": [
+                {
+                  "refId": "A",
+                  "expr": "max(ytu_model_price_configured{namespace=\"ytu-staging\"})",
+                  "legendFormat": "price"
+                }
+              ],
+              "options": {
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ]
+                },
+                "colorMode": "background"
+              }
+            },
+            {
+              "id": 4,
+              "type": "stat",
+              "title": "Agent target",
+              "datasource": "Prometheus",
+              "gridPos": {
+                "x": 18,
+                "y": 0,
+                "w": 6,
+                "h": 8
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "short",
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "red",
+                        "value": null
+                      },
+                      {
+                        "color": "green",
+                        "value": 1
+                      }
+                    ]
+                  }
+                },
+                "overrides": []
+              },
+              "targets": [
+                {
+                  "refId": "A",
+                  "expr": "sum(up{namespace=\"ytu-staging\",app_kubernetes_io_name=\"agent\"}) or vector(0)",
+                  "legendFormat": "targets up"
+                }
+              ],
+              "options": {
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ]
+                },
+                "colorMode": "background"
+              }
+            },
+            {
+              "id": 5,
+              "type": "timeseries",
+              "title": "Cases opened per hour",
+              "datasource": "Prometheus",
+              "gridPos": {
+                "x": 0,
+                "y": 8,
+                "w": 12,
+                "h": 8
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "short"
+                },
+                "overrides": []
+              },
+              "targets": [
+                {
+                  "refId": "A",
+                  "expr": "sum by (definition) (increase(ytu_cases_opened_total{namespace=\"ytu-staging\"}[1h]))",
+                  "legendFormat": "{{definition}}"
+                }
+              ]
+            },
+            {
+              "id": 6,
+              "type": "timeseries",
+              "title": "Cases closed per hour",
+              "datasource": "Prometheus",
+              "gridPos": {
+                "x": 12,
+                "y": 8,
+                "w": 12,
+                "h": 8
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "short"
+                },
+                "overrides": []
+              },
+              "targets": [
+                {
+                  "refId": "A",
+                  "expr": "sum by (definition) (increase(ytu_cases_closed_total{namespace=\"ytu-staging\"}[1h]))",
+                  "legendFormat": "{{definition}}"
+                }
+              ]
+            },
+            {
+              "id": 7,
+              "type": "timeseries",
+              "title": "Approvals waiting by role",
+              "datasource": "Prometheus",
+              "gridPos": {
+                "x": 0,
+                "y": 16,
+                "w": 12,
+                "h": 8
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "short"
+                },
+                "overrides": []
+              },
+              "targets": [
+                {
+                  "refId": "A",
+                  "expr": "max by (role) (ytu_approvals_waiting{namespace=\"ytu-staging\"})",
+                  "legendFormat": "{{role}}"
+                }
+              ]
+            },
+            {
+              "id": 8,
+              "type": "timeseries",
+              "title": "Oldest waiting approval",
+              "datasource": "Prometheus",
+              "gridPos": {
+                "x": 12,
+                "y": 16,
+                "w": 12,
+                "h": 8
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "s"
+                },
+                "overrides": []
+              },
+              "targets": [
+                {
+                  "refId": "A",
+                  "expr": "max by (role) (ytu_approval_oldest_wait_seconds{namespace=\"ytu-staging\"})",
+                  "legendFormat": "{{role}}"
+                }
+              ]
+            },
+            {
+              "id": 9,
+              "type": "timeseries",
+              "title": "Agent errors per 5 min",
+              "datasource": "Prometheus",
+              "gridPos": {
+                "x": 0,
+                "y": 24,
+                "w": 12,
+                "h": 8
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "short"
+                },
+                "overrides": []
+              },
+              "targets": [
+                {
+                  "refId": "A",
+                  "expr": "sum by (kind) (increase(ytu_agent_errors_total{namespace=\"ytu-staging\"}[5m]))",
+                  "legendFormat": "{{kind}}"
+                }
+              ]
+            },
+            {
+              "id": 10,
+              "type": "timeseries",
+              "title": "Response time p50 / p95",
+              "datasource": "Prometheus",
+              "gridPos": {
+                "x": 12,
+                "y": 24,
+                "w": 12,
+                "h": 8
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "s"
+                },
+                "overrides": []
+              },
+              "targets": [
+                {
+                  "refId": "A",
+                  "expr": "histogram_quantile(0.5, sum by (le, app_kubernetes_io_name) (rate(http_request_duration_highr_seconds_bucket{namespace=\"ytu-staging\"}[5m])))",
+                  "legendFormat": "p50 {{app_kubernetes_io_name}}"
+                },
+                {
+                  "refId": "B",
+                  "expr": "histogram_quantile(0.95, sum by (le, app_kubernetes_io_name) (rate(http_request_duration_highr_seconds_bucket{namespace=\"ytu-staging\"}[5m])))",
+                  "legendFormat": "p95 {{app_kubernetes_io_name}}"
+                }
+              ]
+            },
+            {
+              "id": 11,
+              "type": "timeseries",
+              "title": "Daily model cost (24h window)",
+              "datasource": "Prometheus",
+              "gridPos": {
+                "x": 0,
+                "y": 32,
+                "w": 24,
+                "h": 8
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "currencyUSD"
+                },
+                "overrides": []
+              },
+              "targets": [
+                {
+                  "refId": "A",
+                  "expr": "sum by (model) (increase(ytu_model_cost_usd_total{namespace=\"ytu-staging\"}[1d]))",
+                  "legendFormat": "{{model}}"
                 }
               ]
             }
