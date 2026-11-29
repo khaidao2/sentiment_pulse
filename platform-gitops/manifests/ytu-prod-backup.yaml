@@ -1,0 +1,91 @@
+# Nightly logical backup of the production Postgres (KAN-31): databases ytu_runtime (shared
+# process runtime, audit log) and ytu_odoo (Odoo). Added because the runbook listed "no database
+# backups" as a go-live blocker.
+#
+# LIMITS, by owner decision (hostPath, no object storage):
+# - Dumps are written to /var/backups/ytu-prod on node khaibaai, the node that runs Postgres. A
+#   node or disk loss loses the data and its backups together. Copy the directory off the node
+#   by hand (for example with scp) until an off-node target is chosen.
+# - Not covered: the odoo-filestore PVC (attachments) and ytu_search. The search index is rebuilt
+#   from the corpus by the search-index CronJob.
+# - Every dump is checked with `pg_restore --list` before it gets its final name. Dumps are kept
+#   for 7 days.
+# - The Job runs as root with every capability dropped: it only needs to write a directory that
+#   root owns. The files are created with mode 0600.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgres-backup
+  namespace: ytu-prod
+  labels:
+    app.kubernetes.io/name: postgres-backup
+    app.kubernetes.io/part-of: ytu-ops
+spec:
+  schedule: "30 18 * * *" # 01:30 Asia/Ho_Chi_Minh, outside working hours
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: postgres-backup
+            app.kubernetes.io/part-of: ytu-ops
+        spec:
+          restartPolicy: Never
+          nodeSelector:
+            kubernetes.io/hostname: khaibaai
+          automountServiceAccountToken: false
+          securityContext:
+            runAsUser: 0
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: dump
+              image: postgres:16@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f
+              imagePullPolicy: IfNotPresent
+              command:
+                - bash
+                - -euo
+                - pipefail
+                - -c
+                - |
+                  umask 077
+                  day=$(date -u +%Y%m%d)
+                  for db in ytu_runtime ytu_odoo; do
+                    tmp="/backup/.${db}-${day}.dump.partial"
+                    pg_dump --format=custom --no-owner --dbname="$db" --file="$tmp"
+                    pg_restore --list "$tmp" > /dev/null
+                    mv "$tmp" "/backup/${db}-${day}.dump"
+                    echo "ok $db $(stat -c %s "/backup/${db}-${day}.dump") bytes"
+                  done
+                  find /backup -maxdepth 1 -name '*.dump' -mtime +7 -delete
+              env:
+                - {name: PGHOST, value: postgres}
+                - {name: PGUSER, value: postgres}
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef: {name: postgres-credentials, key: postgres-password}
+              resources:
+                requests: {cpu: 50m, memory: 128Mi}
+                limits: {cpu: 500m, memory: 512Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - {name: backup, mountPath: /backup}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: backup
+              hostPath:
+                path: /var/backups/ytu-prod
+                type: DirectoryOrCreate
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi

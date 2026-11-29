@@ -97,3 +97,53 @@ prometheus-node-exporter:
           - matchExpressions:
               - key: node.kubernetes.io/unreachable
                 operator: DoesNotExist
+
+# YTU Ops production alert rules (KAN-31). Alertmanager is disabled above, so these rules are
+# evaluated and shown on the Prometheus /alerts page and in Grafana (Alerting > Alert rules, data
+# source Prometheus), but NOTHING IS SENT. Delivery needs a receiver and recipients that the owner
+# has not named (on-call, runbook section 9). Metric names are the ones the staging dashboard uses.
+serverFiles:
+  alerting_rules.yml:
+    groups:
+      - name: ytu-prod
+        rules:
+          - alert: YtuProdDeploymentUnavailable
+            expr: kube_deployment_status_replicas_available{namespace="ytu-prod"} < 1
+            for: 5m
+            labels: {severity: page}
+            annotations:
+              summary: "{{ $labels.deployment }} has no available replica in ytu-prod"
+          - alert: YtuProdContainerRestarting
+            expr: sum by (container) (increase(kube_pod_container_status_restarts_total{namespace="ytu-prod"}[1h])) > 2
+            labels: {severity: warn}
+            annotations:
+              summary: "{{ $labels.container }} restarted more than twice in an hour"
+          - alert: YtuProdServerErrors
+            expr: >-
+              sum by (app_kubernetes_io_name) (rate(http_requests_total{namespace="ytu-prod",status="5xx"}[5m]))
+              / sum by (app_kubernetes_io_name) (rate(http_requests_total{namespace="ytu-prod"}[5m])) > 0.05
+            for: 10m
+            labels: {severity: page}
+            annotations:
+              summary: "{{ $labels.app_kubernetes_io_name }}: over 5% of requests fail with 5xx"
+          - alert: YtuProdApprovalStoreDown
+            expr: min(ytu_approval_store_up{namespace="ytu-prod"}) < 1
+            for: 5m
+            labels: {severity: page}
+            annotations:
+              summary: "The approval store cannot be read in ytu-prod"
+          - alert: YtuProdApprovalWaitingTooLong
+            expr: max by (role) (ytu_approval_oldest_wait_seconds{namespace="ytu-prod"}) > 14400
+            labels: {severity: warn}
+            annotations:
+              summary: "An approval for {{ $labels.role }} has waited over 4 hours"
+          - alert: YtuProdBackupFailed
+            expr: kube_job_status_failed{namespace="ytu-prod",job_name=~"postgres-backup.*"} > 0
+            labels: {severity: page}
+            annotations:
+              summary: "The nightly Postgres backup job failed"
+          - alert: YtuProdBackupMissing
+            expr: time() - max(kube_cronjob_status_last_successful_time{namespace="ytu-prod",cronjob="postgres-backup"}) > 129600
+            labels: {severity: page}
+            annotations:
+              summary: "No successful Postgres backup in the last 36 hours"
