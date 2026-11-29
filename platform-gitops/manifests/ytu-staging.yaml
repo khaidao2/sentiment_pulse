@@ -45,7 +45,7 @@ spec:
       # fetched into an emptyDir on each pod start (no PVC: quota of 3, Odoo needs one).
       initContainers:
         - name: fetch-model
-          image: ghcr.io/khaidao2/ytu-ops-agent:sha-af73468fd01b@sha256:3206548aa7b3dd8a24aeff9e484da814a5694f436381522df740a7526a63a986
+          image: ghcr.io/khaidao2/ytu-ops-agent:sha-0aaccb506a39@sha256:2bd6078b289919dc4729d0c4641ddfc56d55f789783527b67d6e864e3c2b09c6
           imagePullPolicy: IfNotPresent
           command: ["ytu-index", "fetch-model", "--model-dir", "/models"]
           resources:
@@ -60,7 +60,7 @@ spec:
             - {name: models, mountPath: /models}
       containers:
         - name: agent
-          image: ghcr.io/khaidao2/ytu-ops-agent:sha-af73468fd01b@sha256:3206548aa7b3dd8a24aeff9e484da814a5694f436381522df740a7526a63a986
+          image: ghcr.io/khaidao2/ytu-ops-agent:sha-0aaccb506a39@sha256:2bd6078b289919dc4729d0c4641ddfc56d55f789783527b67d6e864e3c2b09c6
           imagePullPolicy: IfNotPresent
           # The approval API (KAN-27). It reads X-Forwarded-User and -Groups only from the
           # loopback peer, i.e. the oauth2-proxy sidecar below; any other caller gets 401.
@@ -260,7 +260,7 @@ spec:
               type: RuntimeDefault
           initContainers:
             - name: fetch-model
-              image: ghcr.io/khaidao2/ytu-ops-agent:sha-af73468fd01b@sha256:3206548aa7b3dd8a24aeff9e484da814a5694f436381522df740a7526a63a986
+              image: ghcr.io/khaidao2/ytu-ops-agent:sha-0aaccb506a39@sha256:2bd6078b289919dc4729d0c4641ddfc56d55f789783527b67d6e864e3c2b09c6
               imagePullPolicy: IfNotPresent
               command: ["ytu-index", "fetch-model", "--model-dir", "/models"]
               resources:
@@ -275,7 +275,7 @@ spec:
                 - {name: models, mountPath: /models}
           containers:
             - name: index
-              image: ghcr.io/khaidao2/ytu-ops-agent:sha-af73468fd01b@sha256:3206548aa7b3dd8a24aeff9e484da814a5694f436381522df740a7526a63a986
+              image: ghcr.io/khaidao2/ytu-ops-agent:sha-0aaccb506a39@sha256:2bd6078b289919dc4729d0c4641ddfc56d55f789783527b67d6e864e3c2b09c6
               imagePullPolicy: IfNotPresent
               command:
                 - ytu-index
@@ -345,7 +345,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: sweep
-              image: ghcr.io/khaidao2/ytu-ops-agent:sha-af73468fd01b@sha256:3206548aa7b3dd8a24aeff9e484da814a5694f436381522df740a7526a63a986
+              image: ghcr.io/khaidao2/ytu-ops-agent:sha-0aaccb506a39@sha256:2bd6078b289919dc4729d0c4641ddfc56d55f789783527b67d6e864e3c2b09c6
               imagePullPolicy: IfNotPresent
               command: ["python", "-m", "ytu_agent.approvals", "sweep"]
               env:
@@ -399,7 +399,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: discuss-adapter
-          image: ghcr.io/khaidao2/ytu-ops-discuss-adapter:sha-af73468fd01b@sha256:79d8487935cf0f6566f54f9e668ff182884fb8c0779da6fb34d190540de470f6
+          image: ghcr.io/khaidao2/ytu-ops-discuss-adapter:sha-0aaccb506a39@sha256:8e3e7db973c1c7ad623b2f49dbff6058c553d32e653df5c8f15951772883519a
           imagePullPolicy: IfNotPresent
           env:
             # Presented to the agent's /internal routes (KAN-27).
@@ -518,7 +518,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: web
-          image: ghcr.io/khaidao2/ytu-ops-web:sha-af73468fd01b@sha256:2601cb6dde6997ca64141106c5f54169256fcebc4aff29d9067e38218d95eb6e
+          image: ghcr.io/khaidao2/ytu-ops-web:sha-0aaccb506a39@sha256:ff51e9d2a5bf2668b937b9e0467371ab41a7481b8372bdb7da5a7069170009e4
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8080
