@@ -8,8 +8,9 @@
 #   third PVC.
 # - odoo.conf comes from the sealed secret odoo-credentials: it carries the database and master
 #   passwords. list_db is off and dbfilter pins the one database.
-# - Internal only: Service odoo:8069 for the agent. A public hostname (cloudflared + DNS) and the
-#   Keycloak client come with the approver UI (KAN-27).
+# - Service odoo:8069 for the agent, and public as https://ytu-odoo.sentpul.click through the
+#   tunnel (odoo-from-tunnel below, cloudflared.yaml). Keycloak client: ytu-odoo, configured in
+#   Odoo by odoo/addons/ytu_commerce/seed_sso.py (KAN-27).
 #
 # ORDERING, as in sentiment-pulse-web-migrate.yaml: the PVC and the bootstrap Job are wave 0,
 # the Deployment wave 1, so a failed install or upgrade leaves the running Odoo untouched. The Job
@@ -249,3 +250,26 @@ spec:
     - name: http
       port: 8069
       targetPort: http
+---
+# The tunnel reaches Odoo's HTTP port and nothing else, as gateway-from-tunnel does for the agent.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: odoo-from-tunnel
+  namespace: ytu-staging
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: odoo
+      app.kubernetes.io/component: server
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app: cloudflared
+      ports:
+        - {protocol: TCP, port: 8069}

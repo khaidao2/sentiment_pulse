@@ -50,6 +50,12 @@ data:
       # DNS record; until it exists this rule resolves to nothing.
       - hostname: ytu-staging.sentpul.click
         service: http://gateway.ytu-staging:80
+      # YTU Odoo (Discuss chat with the agents, and the Odoo back office). Odoo is its own login:
+      # Keycloak sign-in through client ytu-odoo (invite-only, an existing user is linked by
+      # verified email), password login kept. list_db is off and dbfilter pins ytu_odoo, so the
+      # database manager is closed. DNS record created with `cloudflared tunnel route dns`.
+      - hostname: ytu-odoo.sentpul.click
+        service: http://odoo.ytu-staging:8069
       - service: http_status:404
 ---
 apiVersion: apps/v1
