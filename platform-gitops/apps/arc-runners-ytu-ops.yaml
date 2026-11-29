@@ -26,19 +26,68 @@ spec:
         controllerServiceAccount:
           namespace: arc-systems
           name: arc-gha-rs-controller
-        containerMode:
-          type: dind
+        # Docker-in-Docker written out (instead of containerMode: dind) to set two things the
+        # chart's template does not: dockerd --mtu=1230, the pod network's MTU (with the default
+        # 1500, large packets such as TLS handshakes are dropped and pulls from ghcr.io time
+        # out), and `make`, which the runner image lacks and every CI job runs.
         template:
           spec:
             nodeSelector:
               kubernetes.io/hostname: khaibaai
+            initContainers:
+              - name: init-dind-externals
+                image: ghcr.io/actions/actions-runner:latest
+                command: ["cp", "-r", "/home/runner/externals/.", "/home/runner/tmpDir/"]
+                volumeMounts:
+                  - {name: dind-externals, mountPath: /home/runner/tmpDir}
+              - name: dind
+                image: docker:dind
+                restartPolicy: Always # a native sidecar: up before the runner, stopped after it
+                args:
+                  - dockerd
+                  - --host=unix:///var/run/docker.sock
+                  - --group=$(DOCKER_GROUP_GID)
+                  - --mtu=1230
+                env:
+                  - {name: DOCKER_GROUP_GID, value: "123"}
+                securityContext:
+                  privileged: true
+                startupProbe:
+                  exec:
+                    command: ["docker", "info"]
+                  initialDelaySeconds: 0
+                  failureThreshold: 24
+                  periodSeconds: 5
+                resources:
+                  requests: {cpu: 250m, memory: 512Mi}
+                  limits: {cpu: "4", memory: 6Gi}
+                volumeMounts:
+                  - {name: work, mountPath: /home/runner/_work}
+                  - {name: dind-sock, mountPath: /var/run}
+                  - {name: dind-externals, mountPath: /home/runner/externals}
             containers:
               - name: runner
                 image: ghcr.io/actions/actions-runner:latest
-                command: ["/home/runner/run.sh"]
+                command:
+                  - bash
+                  - -c
+                  - >-
+                    command -v make >/dev/null || { sudo apt-get update -qq &&
+                    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq make >/dev/null; };
+                    exec /home/runner/run.sh
+                env:
+                  - {name: DOCKER_HOST, value: unix:///var/run/docker.sock}
+                  - {name: RUNNER_WAIT_FOR_DOCKER_IN_SECONDS, value: "120"}
                 resources:
                   requests: {cpu: 500m, memory: 1Gi}
                   limits: {cpu: "4", memory: 6Gi}
+                volumeMounts:
+                  - {name: work, mountPath: /home/runner/_work}
+                  - {name: dind-sock, mountPath: /var/run}
+            volumes:
+              - {name: work, emptyDir: {}}
+              - {name: dind-sock, emptyDir: {}}
+              - {name: dind-externals, emptyDir: {}}
   destination:
     server: 'https://kubernetes.default.svc'
     namespace: arc-runners
