@@ -29,7 +29,8 @@ spec:
         # Docker-in-Docker written out (instead of containerMode: dind) to set two things the
         # chart's template does not: dockerd --mtu=1230, the pod network's MTU (with the default
         # 1500, large packets such as TLS handshakes are dropped and pulls from ghcr.io time
-        # out), and `make`, which the runner image lacks and every CI job runs.
+        # out), `make`, which the runner image lacks and every CI job runs, and `gh` (pinned,
+        # sha256-checked), which the promote job needs.
         template:
           spec:
             nodeSelector:
@@ -74,6 +75,12 @@ spec:
                   - >-
                     command -v make >/dev/null || { sudo apt-get update -qq &&
                     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq make >/dev/null; };
+                    command -v gh >/dev/null || { v=2.97.0;
+                    sum=a2c9b8497e1f85b1ad0dfcb78b5a622e098801b8e461e459e88e1ee12f018112;
+                    curl -fsSL -o /tmp/gh.tgz https://github.com/cli/cli/releases/download/v$v/gh_${v}_linux_amd64.tar.gz &&
+                    echo "$sum  /tmp/gh.tgz" | sha256sum -c --quiet &&
+                    sudo tar -xzf /tmp/gh.tgz -C /usr/local --strip-components=1 gh_${v}_linux_amd64/bin/gh &&
+                    rm /tmp/gh.tgz; };
                     exec /home/runner/run.sh
                 env:
                   - {name: DOCKER_HOST, value: unix:///var/run/docker.sock}
