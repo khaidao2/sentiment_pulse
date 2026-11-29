@@ -105,6 +105,10 @@ spec:
             # YTU_AGENT_HARNESS to go back to the in-process loop.
             - name: YTU_AGENT_HARNESS
               value: omp
+            # Each omp model call takes 1.7-3.5 s, so a turn of 3-4 calls needs more than the 20 s
+            # default. The adapter's YTU_CHAT_TIMEOUT_SECONDS (60) covers this plus the 8 s fallback.
+            - name: YTU_HARNESS_SECONDS
+              value: "45"
             - name: YTU_HARNESS_MODEL
               value: deepseek-flash
             - name: YTU_HARNESS_GATEWAY_URL
@@ -430,6 +434,9 @@ spec:
           image: ghcr.io/khaidao2/ytu-ops-discuss-adapter:sha-f75ab642a95e@sha256:17cadbe1f4ad360328411d935af71018c9a891f2b5e2dabef051456d96f08a46
           imagePullPolicy: IfNotPresent
           env:
+            # Waits for the agent's chat reply: the harness turn (YTU_HARNESS_SECONDS 45) plus fallback.
+            - name: YTU_CHAT_TIMEOUT_SECONDS
+              value: "60"
             # Presented to the agent's /internal routes (KAN-27).
             - name: YTU_NOTIFY_TOKEN
               valueFrom:
