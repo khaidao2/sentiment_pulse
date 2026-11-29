@@ -105,10 +105,9 @@ spec:
               value: "1.20"
             # Discuss chat (KAN-29): the channel id printed by scripts/ytu_staging_odoo_seed.py.
             # The agent refuses to start on anything but a positive integer.
-            # Group channel 3 (answered on @mention) and the private chats of thekhai, ytu-uat-kho
-            # and ytu-uat-cskh (8, 9, 10), from odoo/addons/ytu_discuss/setup_chats.py.
-            - name: YTU_CHAT_CHANNEL_IDS
-              value: "3,8,9,10"
+            # No channel list (ytu-ops #75): the agent answers every channel the chat stream
+            # delivers. The group YTU chat needs an @mention; a direct message with the bot from an
+            # opted-in author is bound on its first message.
             # POST /api/search (KAN-12) over the corpus shipped in the image.
             - name: YTU_SEARCH_CORPUS_DIR
               value: /app/data/search/corpus-v2
