@@ -153,7 +153,7 @@ spec:
             periodSeconds: 30
           resources:
             requests: {cpu: 50m, memory: 512Mi}
-            limits: {cpu: "1", memory: 2560Mi} # + one omp process per chat turn
+            limits: {cpu: 500m, memory: 1536Mi} # 1 CPU and 2560Mi when YTU_AGENT_HARNESS=omp
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
