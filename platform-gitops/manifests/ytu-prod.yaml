@@ -1,0 +1,641 @@
+# YTU Ops production workloads. Code and images come from khaidao2/ytu-ops; the
+# namespace guardrails are in ytu-environments.yaml.
+#
+# Each image is pinned by tag AND digest, the same digests ytu-staging ran when this was
+# drafted. promote.yml only edits ytu-staging.yaml: promote production by a PR here, roll back
+# by reverting it, then sync the ytu-prod Application by hand either way.
+#
+# PROPOSE-ONLY: the agent has no setting for it. The Job below stops every agent ('*') in the
+# production workspace before the agent first starts, so no Odoo write is granted until an
+# operator turns the switch on (ytu-ops docs/runbook.md).
+#
+# NEEDS BEFORE SYNC: the SealedSecrets listed in the PR description. None are committed here.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent
+  namespace: ytu-prod
+  labels:
+    app.kubernetes.io/name: agent
+    app.kubernetes.io/part-of: ytu-ops
+  annotations:
+    # After propose-only (wave 2): if that Job fails, the agent is not applied.
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agent
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: agent
+        app.kubernetes.io/part-of: ytu-ops
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /metrics
+    spec:
+      # Pinned to khaibaai: fedora pulls ghcr.io/khaidao2/* very slowly.
+      nodeSelector:
+        kubernetes.io/hostname: khaibaai
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: ghcr-pull
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+        fsGroup: 10001
+      # KAN-12: /api/search loads multilingual-e5-small at start-up. The pinned weights are
+      # fetched into an emptyDir on each pod start (no PVC: quota of 3, Odoo needs one).
+      initContainers:
+        - name: fetch-model
+          image: ghcr.io/khaidao2/ytu-ops-agent:sha-215f7c5b25d9@sha256:a04e9f0b2ea4277929d7ef6892743182acb60bddc0f26d5db842b16c6d97dd3d
+          imagePullPolicy: IfNotPresent
+          command: ["ytu-index", "fetch-model", "--model-dir", "/models"]
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 250m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: models, mountPath: /models}
+      containers:
+        - name: agent
+          image: ghcr.io/khaidao2/ytu-ops-agent:sha-215f7c5b25d9@sha256:a04e9f0b2ea4277929d7ef6892743182acb60bddc0f26d5db842b16c6d97dd3d
+          imagePullPolicy: IfNotPresent
+          # The approval API (KAN-27). It reads X-Forwarded-User and -Groups only from the
+          # loopback peer, i.e. the oauth2-proxy sidecar below; any other caller gets 401.
+          env:
+            - name: YTU_RUNTIME_DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: runtime-agent-credentials, key: url}
+            - name: YTU_WORKSPACE_ID
+              value: 07940eb3-b96c-510c-aa45-e45955336123
+            - name: YTU_APPROVER_ROLES
+              value: warehouse_lead,cs_lead,finance
+            # Serves the notice outbox at /internal/notifications to the Discuss adapter.
+            - name: YTU_NOTIFY_TOKEN
+              valueFrom:
+                secretKeyRef: {name: notify-service-token, key: token}
+            # Odoo for the dispatcher (KAN-26, ytu-ops #42): the app builds it when the runtime
+            # database and YTU_ODOO_URL are both set. All four must be set together.
+            - name: YTU_ODOO_URL
+              value: http://odoo.ytu-prod.svc.cluster.local:8069
+            - name: YTU_ODOO_DATABASE
+              value: ytu_odoo
+            - name: YTU_ODOO_API_KEY
+              valueFrom:
+                secretKeyRef: {name: agent-odoo-credentials, key: api-key}
+            # A service identity, not a person: uuid5(URL, ".../services/reconciliation").
+            - name: YTU_RECONCILIATION_OWNER_ID
+              value: cfcbf129-30e3-5f90-a481-d4c7697e3dcc
+            # POST /api/search (KAN-12) over the corpus shipped in the image.
+            - name: YTU_SEARCH_CORPUS_DIR
+              value: /app/data/search/corpus-v2
+            - name: YTU_E5_MODEL_DIR
+              value: /models
+            - name: YTU_SEARCH_OPERATOR_ROLES
+              value: warehouse_lead,cs_lead,finance
+            - name: YTU_SEARCH_LOG_KEY
+              valueFrom:
+                secretKeyRef: {name: search-log-key, key: log-key}
+          ports:
+            - containerPort: 8080
+              name: http
+          # The index is embedded at import; allow up to 5 minutes before liveness applies.
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 50m, memory: 512Mi}
+            limits: {cpu: 500m, memory: 1536Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: models
+              mountPath: /models
+              readOnly: true
+        # Signs people in through Keycloak (realm data-platform, client ytu-prod) and is the
+        # only way in from outside the pod: it overwrites X-Forwarded-User and -Groups, which
+        # the approval API trusts. Serves the web UI at / and the agent API at /api/.
+        - name: oauth2-proxy
+          image: quay.io/oauth2-proxy/oauth2-proxy:v7.6.0@sha256:dcb6ff8dd21bf3058f6a22c6fa385fa5b897a9cd3914c88a2cc2bb0a85f8065d
+          imagePullPolicy: IfNotPresent
+          args:
+            - --provider=keycloak-oidc
+            - --oidc-issuer-url=https://auth.sentpul.click/realms/data-platform
+            - --client-id=ytu-prod
+            - --redirect-url=https://ytu-prod.sentpul.click/oauth2/callback
+            - --http-address=0.0.0.0:4180
+            - --reverse-proxy=true
+            - --upstream=http://127.0.0.1:8080/api/
+            - --upstream=http://web.ytu-prod.svc.cluster.local:80/
+            - --email-domain=*
+            - --user-id-claim=sub
+            - --pass-user-headers=true
+            - --cookie-name=_ytu_prod
+            - --cookie-secure=true
+            - --code-challenge-method=S256
+            - --skip-provider-button=true
+          env:
+            - name: OAUTH2_PROXY_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: {name: oauth2-proxy-ytu, key: client-secret}
+            - name: OAUTH2_PROXY_COOKIE_SECRET
+              valueFrom:
+                secretKeyRef: {name: oauth2-proxy-ytu, key: cookie-secret}
+          ports:
+            - containerPort: 4180
+              name: gateway
+          readinessProbe:
+            httpGet: {path: /ping, port: gateway}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /ping, port: gateway}
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: models
+          emptyDir:
+            sizeLimit: 1Gi
+---
+# Records the initial stop only when the workspace has no '*' switch history, so a later sync
+# never undoes an operator's decision. It fails, and holds back the agent, until the runtime
+# migrations are applied (001-006, by hand as ytu_runtime_owner).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: propose-only
+  namespace: ytu-prod
+  labels:
+    app.kubernetes.io/name: propose-only
+    app.kubernetes.io/part-of: ytu-ops
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/sync-options: Force=true,Replace=true
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  ttlSecondsAfterFinished: 604800
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: propose-only
+        app.kubernetes.io/part-of: ytu-ops
+    spec:
+      restartPolicy: Never
+      nodeSelector:
+        kubernetes.io/hostname: khaibaai
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: stop-agents
+          image: postgres:16@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f
+          env:
+            - {name: PGHOST, value: postgres}
+            - {name: PGUSER, value: ytu_runtime_owner}
+            - {name: PGDATABASE, value: ytu_runtime}
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef: {name: postgres-credentials, key: ytu-runtime-owner-password}
+            - name: WORKSPACE_ID
+              value: 07940eb3-b96c-510c-aa45-e45955336123
+            # A service identity, not a person: uuid5(URL, ".../services/reconciliation").
+            - name: ACTOR_ID
+              value: cfcbf129-30e3-5f90-a481-d4c7697e3dcc
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              n=0
+              until pg_isready -q -h "$PGHOST" -p 5432; do
+                n=$((n + 1)); [ "$n" -lt 60 ] || { echo "postgres not reachable" >&2; exit 1; }
+                sleep 2
+              done
+              psql -X -v ON_ERROR_STOP=1 -v ws="$WORKSPACE_ID" -v actor="$ACTOR_ID" <<'SQL'
+              SELECT ytu_runtime.set_agent_switch(
+                       :'ws', '*', false, :'actor', 'initial production state: propose-only (KAN-31)')
+              WHERE NOT EXISTS (SELECT FROM ytu_runtime.agent_switch_change
+                                WHERE workspace_id = :'ws' AND agent_key = '*');
+              SELECT agent_key, enabled, changed_at FROM ytu_runtime.agent_switch
+              WHERE workspace_id = :'ws';
+              SQL
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent
+  namespace: ytu-prod
+  labels:
+    app.kubernetes.io/part-of: ytu-ops
+spec:
+  selector:
+    app.kubernetes.io/name: agent
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# Reminds once at half of each approval window and expires it at the end (KAN-27). The
+# sweep logs one JSON line per event; nothing reaches approvers until the Discuss channel lands.
+# KAN-10 indexer. Suspended: run it by hand after a corpus change or a promotion that changes
+# the index version, with
+#   kubectl -n ytu-prod create job --from=cronjob/search-index search-index-$(date +%s)
+# The init container fetches the pinned E5 files (470 MB, sha256 checked) into an emptyDir, so
+# no PVC is spent on a model cache (ytu-prod allows 3). A sync with no changes embeds nothing.
+# The image must contain `ytu-index` (ytu-ops #34 or later).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: search-index
+  namespace: ytu-prod
+  labels:
+    app.kubernetes.io/name: search-index
+    app.kubernetes.io/part-of: ytu-ops
+spec:
+  schedule: "0 3 * * *"
+  suspend: true
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: search-index
+            app.kubernetes.io/part-of: ytu-ops
+        spec:
+          restartPolicy: Never
+          nodeSelector:
+            kubernetes.io/hostname: khaibaai
+          automountServiceAccountToken: false
+          imagePullSecrets:
+            - name: ghcr-pull
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: fetch-model
+              image: ghcr.io/khaidao2/ytu-ops-agent:sha-215f7c5b25d9@sha256:a04e9f0b2ea4277929d7ef6892743182acb60bddc0f26d5db842b16c6d97dd3d
+              imagePullPolicy: IfNotPresent
+              command: ["ytu-index", "fetch-model", "--model-dir", "/models"]
+              resources:
+                requests: {cpu: 50m, memory: 128Mi}
+                limits: {cpu: 250m, memory: 256Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - {name: models, mountPath: /models}
+          containers:
+            - name: index
+              image: ghcr.io/khaidao2/ytu-ops-agent:sha-215f7c5b25d9@sha256:a04e9f0b2ea4277929d7ef6892743182acb60bddc0f26d5db842b16c6d97dd3d
+              imagePullPolicy: IfNotPresent
+              command:
+                - ytu-index
+                - sync
+                - --corpus
+                - /app/data/search/corpus-v2
+                - --workspace
+                - 07940eb3-b96c-510c-aa45-e45955336123
+              env:
+                - name: YTU_E5_MODEL_DIR
+                  value: /models
+                - name: YTU_E5_THREADS
+                  value: "2"
+                - name: YTU_SEARCH_DATABASE_URL
+                  valueFrom:
+                    secretKeyRef: {name: search-postgres-credentials, key: owner-url}
+              resources:
+                requests: {cpu: 100m, memory: 512Mi}
+                limits: {cpu: 750m, memory: 1536Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - {name: models, mountPath: /models, readOnly: true}
+          volumes:
+            - name: models
+              emptyDir:
+                sizeLimit: 1Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: approval-sweep
+  namespace: ytu-prod
+  labels:
+    app.kubernetes.io/name: approval-sweep
+    app.kubernetes.io/part-of: ytu-ops
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 240
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: approval-sweep
+            app.kubernetes.io/part-of: ytu-ops
+        spec:
+          restartPolicy: Never
+          nodeSelector:
+            kubernetes.io/hostname: khaibaai
+          automountServiceAccountToken: false
+          imagePullSecrets:
+            - name: ghcr-pull
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: sweep
+              image: ghcr.io/khaidao2/ytu-ops-agent:sha-215f7c5b25d9@sha256:a04e9f0b2ea4277929d7ef6892743182acb60bddc0f26d5db842b16c6d97dd3d
+              imagePullPolicy: IfNotPresent
+              command: ["python", "-m", "ytu_agent.approvals", "sweep"]
+              env:
+                - name: YTU_RUNTIME_DATABASE_URL
+                  valueFrom:
+                    secretKeyRef: {name: runtime-agent-credentials, key: url}
+              resources:
+                requests: {cpu: 10m, memory: 64Mi}
+                limits: {cpu: 200m, memory: 128Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: discuss-adapter
+  namespace: ytu-prod
+  labels:
+    app.kubernetes.io/name: discuss-adapter
+    app.kubernetes.io/part-of: ytu-ops
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: discuss-adapter
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: discuss-adapter
+        app.kubernetes.io/part-of: ytu-ops
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /metrics
+    spec:
+      # Pinned to khaibaai: fedora pulls ghcr.io/khaidao2/* very slowly.
+      nodeSelector:
+        kubernetes.io/hostname: khaibaai
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: ghcr-pull
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: discuss-adapter
+          image: ghcr.io/khaidao2/ytu-ops-discuss-adapter:sha-215f7c5b25d9@sha256:a8a7da4fd9794e9be2c9dd9f6818b0f00ca8b200f5c8796ea5f0f4c3ff589fb1
+          imagePullPolicy: IfNotPresent
+          # Presented to the agent's /internal/notifications routes (KAN-27).
+          env:
+            - name: YTU_NOTIFY_TOKEN
+              valueFrom:
+                secretKeyRef: {name: notify-service-token, key: token}
+          ports:
+            - containerPort: 8080
+              name: http
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: discuss-adapter
+  namespace: ytu-prod
+  labels:
+    app.kubernetes.io/part-of: ytu-ops
+spec:
+  selector:
+    app.kubernetes.io/name: discuss-adapter
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: ytu-prod
+  labels:
+    app.kubernetes.io/name: web
+    app.kubernetes.io/part-of: ytu-ops
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: web
+        app.kubernetes.io/part-of: ytu-ops
+    spec:
+      # Pinned to khaibaai: fedora pulls ghcr.io/khaidao2/* very slowly.
+      nodeSelector:
+        kubernetes.io/hostname: khaibaai
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: ghcr-pull
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: web
+          image: ghcr.io/khaidao2/ytu-ops-web:sha-215f7c5b25d9@sha256:b387a2ad21b0301c9b67a259a8fc478e177ea12f8b9f0f259ea6e3276d003475
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+              name: http
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: ytu-prod
+  labels:
+    app.kubernetes.io/part-of: ytu-ops
+spec:
+  selector:
+    app.kubernetes.io/name: web
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: ytu-prod
+  labels:
+    app.kubernetes.io/part-of: ytu-ops
+spec:
+  selector:
+    app.kubernetes.io/name: agent
+  ports:
+    - name: http
+      port: 80
+      targetPort: gateway
+
+---
+# The environment admits only same-namespace and monitoring traffic. The tunnel
+# reaches the gateway port and nothing else.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway-from-tunnel
+  namespace: ytu-prod
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: agent
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app: cloudflared
+      ports:
+        - {protocol: TCP, port: 4180}
