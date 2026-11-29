@@ -406,6 +406,28 @@ spec:
             - name: YTU_NOTIFY_TOKEN
               valueFrom:
                 secretKeyRef: {name: notify-service-token, key: token}
+            # Role notices (KAN-27 approvals, KAN-18 late parcels): one Discuss stream and
+            # service user per approver role, from scripts/ytu_staging_odoo_seed.py NOTICE_ROLES.
+            - name: YTU_NOTICE_ROLES
+              value: warehouse_lead,cs_lead,finance
+            - name: YTU_NOTICE_STREAM_WAREHOUSE_LEAD
+              value: "2"
+            - name: YTU_NOTICE_STREAM_CS_LEAD
+              value: "3"
+            - name: YTU_NOTICE_STREAM_FINANCE
+              value: "4"
+            - name: YTU_NOTICE_KEY_WAREHOUSE_LEAD
+              valueFrom:
+                secretKeyRef: {name: discuss-adapter-notice-credentials, key: warehouse-lead}
+            - name: YTU_NOTICE_KEY_CS_LEAD
+              valueFrom:
+                secretKeyRef: {name: discuss-adapter-notice-credentials, key: cs-lead}
+            - name: YTU_NOTICE_KEY_FINANCE
+              valueFrom:
+                secretKeyRef: {name: discuss-adapter-notice-credentials, key: finance}
+            # Where a notice's "open" link points: the signed-in web inbox.
+            - name: YTU_INBOX_URL
+              value: https://ytu-staging.sentpul.click/
             # Discuss chat (KAN-29). Stream id and the key of its service user come from
             # scripts/ytu_staging_odoo_seed.py.
             - name: YTU_CHAT_STREAM
