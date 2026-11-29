@@ -88,6 +88,17 @@ spec:
             # A service identity, not a person: uuid5(URL, ".../services/reconciliation").
             - name: YTU_RECONCILIATION_OWNER_ID
               value: cfcbf129-30e3-5f90-a481-d4c7697e3dcc
+            # Fulfilment model (KAN-29). Prices are DeepSeek's peak list rates in USD per 1M
+            # tokens (cache miss), so ytu_model_cost_usd_total is an upper bound.
+            - name: YTU_MODEL_NAME
+              value: deepseek-flash
+            - name: YTU_DEEPSEEK_API_KEY
+              valueFrom:
+                secretKeyRef: {name: agent-model-credentials, key: deepseek-api-key}
+            - name: YTU_MODEL_PRICE_INPUT_PER_MTOK
+              value: "0.30"
+            - name: YTU_MODEL_PRICE_OUTPUT_PER_MTOK
+              value: "1.20"
             # POST /api/search (KAN-12) over the corpus shipped in the image.
             - name: YTU_SEARCH_CORPUS_DIR
               value: /app/data/search/corpus-v2
