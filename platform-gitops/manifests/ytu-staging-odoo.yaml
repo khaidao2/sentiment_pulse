@@ -251,7 +251,8 @@ spec:
       port: 8069
       targetPort: http
 ---
-# The tunnel reaches Odoo's HTTP port and nothing else, as gateway-from-tunnel does for the agent.
+# The tunnel reaches only odoo-proxy's port (ytu-staging-odoo-proxy.yaml), as gateway-from-tunnel
+# does for the agent; odoo-proxy reaches Odoo through the namespace's own rule.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -260,8 +261,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: odoo
-      app.kubernetes.io/component: server
+      app.kubernetes.io/name: odoo-proxy
   policyTypes: [Ingress]
   ingress:
     - from:
@@ -272,4 +272,4 @@ spec:
             matchLabels:
               app: cloudflared
       ports:
-        - {protocol: TCP, port: 8069}
+        - {protocol: TCP, port: 8080}

@@ -1,0 +1,96 @@
+# nginx in front of Odoo for the public hostname ytu-odoo.sentpul.click (KAN-27).
+#
+# Odoo applies proxy_mode only when a request carries X-Forwarded-Host, and cloudflared does not
+# send it, so Odoo built http:// URLs (the Keycloak redirect_uri was refused). This proxy sets
+# X-Forwarded-Host and X-Forwarded-Proto: https, as Odoo's deployment docs do, and closes the
+# database manager (/web/database) at the edge as a second layer to list_db = False.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: odoo-proxy
+  namespace: ytu-staging
+data:
+  default.conf: |
+    map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+    server {
+      listen 8080;
+      client_max_body_size 64m;
+      proxy_read_timeout 720s;
+      proxy_connect_timeout 30s;
+      proxy_set_header Host $host;
+      proxy_set_header X-Forwarded-Host $host;
+      proxy_set_header X-Forwarded-Proto https;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_set_header X-Real-IP $remote_addr;
+      location ~ ^/web/database { return 404; }
+      location = /healthz { access_log off; return 200 "ok\n"; }
+      location /websocket {
+        proxy_pass http://odoo:8069;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      }
+      location / { proxy_pass http://odoo:8069; proxy_redirect off; }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: odoo-proxy
+  namespace: ytu-staging
+  labels: {app.kubernetes.io/name: odoo-proxy, app.kubernetes.io/part-of: ytu-ops}
+  annotations:
+    configmap.reloader.stakater.com/reload: odoo-proxy
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: odoo-proxy}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: odoo-proxy, app.kubernetes.io/part-of: ytu-ops}
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: khaibaai
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: nginx
+          image: nginxinc/nginx-unprivileged:1.29-alpine@sha256:0c79d56aee561a1d81c63f00eee5fb5fe29279560cdc55e91425133104c7fbe6
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 200m, memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: conf, mountPath: /etc/nginx/conf.d, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: conf
+          configMap: {name: odoo-proxy}
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 16Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: odoo-proxy
+  namespace: ytu-staging
+  labels: {app.kubernetes.io/name: odoo-proxy}
+spec:
+  selector: {app.kubernetes.io/name: odoo-proxy}
+  ports:
+    - {name: http, port: 80, targetPort: http}

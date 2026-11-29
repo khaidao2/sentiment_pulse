@@ -53,9 +53,11 @@ data:
       # YTU Odoo (Discuss chat with the agents, and the Odoo back office). Odoo is its own login:
       # Keycloak sign-in through client ytu-odoo (invite-only, an existing user is linked by
       # verified email), password login kept. list_db is off and dbfilter pins ytu_odoo, so the
-      # database manager is closed. DNS record created with `cloudflared tunnel route dns`.
+      # database manager is closed. Routed through odoo-proxy (nginx), which sets the forwarded
+      # headers Odoo's proxy_mode needs and returns 404 for /web/database. DNS record created with
+      # `cloudflared tunnel route dns`.
       - hostname: ytu-odoo.sentpul.click
-        service: http://odoo.ytu-staging:8069
+        service: http://odoo-proxy.ytu-staging:80
       - service: http_status:404
 ---
 apiVersion: apps/v1
