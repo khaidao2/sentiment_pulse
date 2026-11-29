@@ -1,0 +1,33 @@
+# actions-runner-controller (GitHub's gha-runner-scale-set mode): runs self-hosted GitHub Actions
+# runners as pods, so ytu-ops CI stops spending hosted minutes (owner request, 2026-11-29).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: arc-controller
+  namespace: argocd
+  annotations:
+    # Wave 1: it owns the CRDs the runner scale set (wave 2) is an instance of.
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: default
+  source:
+    repoURL: 'ghcr.io/actions/actions-runner-controller-charts'
+    chart: gha-runner-scale-set-controller
+    targetRevision: 0.15.1
+    helm:
+      releaseName: arc
+      valuesObject:
+        nodeSelector:
+          kubernetes.io/hostname: khaibaai
+        resources:
+          requests: {cpu: 50m, memory: 64Mi}
+          limits: {cpu: 500m, memory: 256Mi}
+  destination:
+    server: 'https://kubernetes.default.svc'
+    namespace: arc-systems
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true # the CRDs are larger than client-side apply's annotation limit

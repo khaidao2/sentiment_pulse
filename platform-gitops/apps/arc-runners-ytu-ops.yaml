@@ -1,0 +1,48 @@
+# Self-hosted runners for khaidao2/ytu-ops on khaibaai. Workflows pick them with
+# `runs-on: khaibaai`. Docker-in-Docker, so `services:`, `docker run` and buildx work as on
+# GitHub's runners. sentiment_pulse is public and stays on GitHub-hosted runners: a self-hosted
+# runner there would run fork pull requests on this node.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: arc-runners-ytu-ops
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: default
+  source:
+    repoURL: 'ghcr.io/actions/actions-runner-controller-charts'
+    chart: gha-runner-scale-set
+    targetRevision: 0.15.1
+    helm:
+      releaseName: khaibaai
+      valuesObject:
+        githubConfigUrl: https://github.com/khaidao2/ytu-ops
+        githubConfigSecret: arc-github-token
+        runnerScaleSetName: khaibaai
+        minRunners: 0
+        maxRunners: 3
+        controllerServiceAccount:
+          namespace: arc-systems
+          name: arc-gha-rs-controller
+        containerMode:
+          type: dind
+        template:
+          spec:
+            nodeSelector:
+              kubernetes.io/hostname: khaibaai
+            containers:
+              - name: runner
+                image: ghcr.io/actions/actions-runner:latest
+                command: ["/home/runner/run.sh"]
+                resources:
+                  requests: {cpu: 500m, memory: 1Gi}
+                  limits: {cpu: "4", memory: 6Gi}
+  destination:
+    server: 'https://kubernetes.default.svc'
+    namespace: arc-runners
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

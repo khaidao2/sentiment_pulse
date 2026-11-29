@@ -83,3 +83,13 @@ metadata:
   labels:
     app.kubernetes.io/part-of: ytu-ops
     environment: prod
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: arc-systems
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: arc-runners
