@@ -17,6 +17,9 @@ spec:
       labels: {app.kubernetes.io/name: mailpit}
     spec:
       automountServiceAccountToken: false
+      # With Grafana on khaibaai, so alert mail does not depend on fedora-1.
+      nodeSelector:
+        kubernetes.io/hostname: khaibaai
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000

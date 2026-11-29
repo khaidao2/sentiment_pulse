@@ -1,6 +1,10 @@
 # Prometheus Helm values for Local K3s (sentiment_pulse)
 
 server:
+  # Pinned to khaibaai (the control-plane node): fedora-1 dropped off the network for 24h
+  # on 2026-11-27 and took everything scheduled there with it (YTU sign-in was down).
+  nodeSelector:
+    kubernetes.io/hostname: khaibaai
   resources:
     limits:
       cpu: 500m

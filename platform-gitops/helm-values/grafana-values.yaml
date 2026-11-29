@@ -30,6 +30,11 @@ envRenderSecret:
 annotations:
   secret.reloader.stakater.com/reload: "grafana-oauth-sealed,grafana-clickhouse-ds-sealed,grafana-smtp-sealed"
 
+# Pinned to khaibaai (the control-plane node): fedora-1 dropped off the network for 24h
+# on 2026-11-27 and took everything scheduled there with it (YTU sign-in was down).
+nodeSelector:
+  kubernetes.io/hostname: khaibaai
+
 persistence:
   enabled: true
   size: 1Gi
