@@ -90,6 +90,10 @@ spec:
               value: cfcbf129-30e3-5f90-a481-d4c7697e3dcc
             # Fulfilment model (KAN-29). Prices are DeepSeek's peak list rates in USD per 1M
             # tokens (cache miss), so ytu_model_cost_usd_total is an upper bound.
+            # Return window approved by the BA on 2026-11-29 (T018, KAN-21): 7 / 14 calendar
+            # days GMT+7. Staging only; production stays off until the owner turns it on.
+            - name: YTU_RETURN_WINDOW
+              value: enabled
             - name: YTU_MODEL_NAME
               value: deepseek-flash
             - name: YTU_DEEPSEEK_API_KEY
