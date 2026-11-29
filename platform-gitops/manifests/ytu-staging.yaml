@@ -99,6 +99,10 @@ spec:
               value: "0.30"
             - name: YTU_MODEL_PRICE_OUTPUT_PER_MTOK
               value: "1.20"
+            # Discuss chat (KAN-29): the channel id printed by scripts/ytu_staging_odoo_seed.py.
+            # The agent refuses to start on anything but a positive integer.
+            - name: YTU_CHAT_CHANNEL_ID
+              value: "3"
             # POST /api/search (KAN-12) over the corpus shipped in the image.
             - name: YTU_SEARCH_CORPUS_DIR
               value: /app/data/search/corpus-v2
@@ -397,11 +401,26 @@ spec:
         - name: discuss-adapter
           image: ghcr.io/khaidao2/ytu-ops-discuss-adapter:sha-301c49c4e303@sha256:0c0a13ea17d30934e8402b408845c72ac3a9731340aa2407354641c53785c7db
           imagePullPolicy: IfNotPresent
-          # Presented to the agent's /internal/notifications routes (KAN-27).
           env:
+            # Presented to the agent's /internal routes (KAN-27).
             - name: YTU_NOTIFY_TOKEN
               valueFrom:
                 secretKeyRef: {name: notify-service-token, key: token}
+            # Discuss chat (KAN-29). Stream id and the key of its service user come from
+            # scripts/ytu_staging_odoo_seed.py.
+            - name: YTU_CHAT_STREAM
+              value: "1"
+            - name: YTU_CHAT_KEY
+              valueFrom:
+                secretKeyRef: {name: discuss-adapter-chat-credentials, key: chat-api-key}
+            - name: YTU_AGENT_URL
+              value: http://agent.ytu-staging.svc.cluster.local
+            - name: YTU_ODOO_URL
+              value: http://odoo.ytu-staging.svc.cluster.local:8069
+            - name: YTU_ODOO_DATABASE
+              value: ytu_odoo
+            - name: YTU_WORKSPACE_ID
+              value: 57682531-329e-4d87-b627-3fa03ce2cef2
           ports:
             - containerPort: 8080
               name: http
