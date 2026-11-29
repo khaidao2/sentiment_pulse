@@ -10,6 +10,13 @@ images:
 # ── Executor ──────────────────────────────────────────────────────────────────
 executor: KubernetesExecutor
 
+# Every Airflow component and task pod runs on fedora-1. khaibaai keeps the
+# control plane, ytu-staging and the shared auth/monitoring path; its memory
+# limits were overcommitted at 146% with Airflow there (2026-11-29). If fedora-1
+# is down, Airflow waits for it instead of crowding khaibaai.
+nodeSelector:
+  kubernetes.io/hostname: fedora
+
 rbac:
   create: true
 
