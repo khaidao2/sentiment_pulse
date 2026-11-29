@@ -43,6 +43,12 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
+          # Mailpit keeps its message database in /tmp; the root filesystem stays read-only.
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 64Mi}
 ---
 apiVersion: v1
 kind: Service
