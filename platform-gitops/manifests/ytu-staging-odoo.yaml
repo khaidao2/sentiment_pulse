@@ -112,7 +112,7 @@ spec:
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
       containers:
-        # Install the modules on an empty database, upgrade ytu_commerce on an existing one.
+        # Install missing modules, upgrade the ytu ones already installed.
         - name: modules
           image: ghcr.io/khaidao2/ytu-ops-odoo:sha-301c49c4e303@sha256:b8d1ef0634b99a0b7773e48a2ef64d2b2ee66425733d106bc38b5fd73c330b6f
           imagePullPolicy: IfNotPresent
@@ -127,8 +127,8 @@ spec:
           args:
             - --config=/etc/odoo/odoo.conf
             - --database=ytu_odoo
-            - --init=auth_oauth,ytu_commerce
-            - --update=ytu_commerce
+            - --init=auth_oauth,ytu_commerce,ytu_discuss
+            - --update=ytu_commerce,ytu_discuss
             - --without-demo=all
             - --stop-after-init
             - --no-http
