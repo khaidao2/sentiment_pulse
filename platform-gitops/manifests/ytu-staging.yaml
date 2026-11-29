@@ -96,6 +96,10 @@ spec:
               value: enabled
             - name: YTU_MODEL_NAME
               value: deepseek-flash
+            # KAN-17 (#82): the chat turn is a model turn with tools (pre-tool guard, output guard,
+            # permission-scoped tools); any failure falls back to the fixed flow's reply.
+            - name: YTU_AGENT_LOOP
+              value: "enabled"
             - name: YTU_DEEPSEEK_API_KEY
               valueFrom:
                 secretKeyRef: {name: agent-model-credentials, key: deepseek-api-key}
