@@ -15,11 +15,14 @@ metadata:
 spec:
   # Raised for Odoo (KAN-26): Odoo plus its bootstrap Job add 1.5 CPU / 2.5Gi of limits, and
   # the agent's rolling update needs room for a second pod. khaibaai has the headroom.
+  # Raised again for the omp harness (KAN-17): the agent's limits are 1 CPU / 2.5Gi, and a
+  # rolling update of agent and discuss-adapter together needs 1.7 CPU / 2.8Gi more.
+  # Requests (what khaibaai actually reserves) are unchanged.
   hard:
     requests.cpu: "2"
     requests.memory: 4Gi
-    limits.cpu: "6"
-    limits.memory: 8Gi
+    limits.cpu: "8"
+    limits.memory: 11Gi
     pods: "12"
     persistentvolumeclaims: "3"
     requests.storage: 30Gi
