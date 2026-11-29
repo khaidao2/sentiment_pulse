@@ -5,11 +5,11 @@
 # LIMITS, by owner decision (hostPath, no object storage):
 # - Dumps are written to /var/backups/ytu-prod on node khaibaai, the node that runs Postgres. A
 #   node or disk loss loses the data and its backups together. Copy the directory off the node
-#   (the runbook's restore section lists the command) until an off-node target is chosen.
+#   by hand (for example with scp) until an off-node target is chosen.
 # - Not covered: the odoo-filestore PVC (attachments) and ytu_search. The search index is rebuilt
 #   from the corpus by the search-index CronJob.
-# - Every dump is checked with `pg_restore --list` before it replaces the previous day's file.
-#   Retention is 7 days.
+# - Every dump is checked with `pg_restore --list` before it gets its final name. Dumps are kept
+#   for 7 days.
 # - The Job runs as root with every capability dropped: it only needs to write a directory that
 #   root owns. The files are created with mode 0600.
 apiVersion: batch/v1
