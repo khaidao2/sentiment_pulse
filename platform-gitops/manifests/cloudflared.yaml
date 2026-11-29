@@ -75,6 +75,10 @@ spec:
       labels:
         app: cloudflared
     spec:
+      # Pinned to khaibaai: the public routes (YTU, Grafana, Keycloak) must not depend on
+      # fedora-1, which dropped off the network for 24h on 2026-11-27.
+      nodeSelector:
+        kubernetes.io/hostname: khaibaai
       containers:
       - name: cloudflared
         image: cloudflare/cloudflared:latest

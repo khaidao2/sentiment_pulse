@@ -1,6 +1,11 @@
 # Keycloak Helm values for Local K3s
 replicaCount: 1
 
+# Pinned to khaibaai (the control-plane node): fedora-1 dropped off the network for 24h
+# on 2026-11-27 and took everything scheduled there with it (YTU sign-in was down).
+nodeSelector:
+  kubernetes.io/hostname: khaibaai
+
 proxy: edge
 
 extraEnvVars:
@@ -42,6 +47,8 @@ postgresql:
     password: DjDN3dzzvq
     postgresPassword: CsxYT9n2L9
   primary:
+    nodeSelector:
+      kubernetes.io/hostname: khaibaai
     persistence:
       enabled: true
       size: 1Gi
