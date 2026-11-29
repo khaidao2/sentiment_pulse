@@ -10,10 +10,9 @@ admin:
 envFromSecrets:
   - name: grafana-oauth-sealed
   - name: grafana-clickhouse-ds-sealed
-  # TODO(KAN-29): create this SealedSecret
-  # (platform-gitops/manifests/grafana-smtp-sealed-secret.yaml) with keys GF_SMTP_ENABLED,
-  # GF_SMTP_HOST, GF_SMTP_USER, GF_SMTP_PASSWORD, GF_SMTP_FROM_ADDRESS and YTU_ALERT_EMAIL.
-  # Optional so Grafana starts without it; until then no alert email is sent.
+  # SMTP settings (platform-gitops/manifests/grafana-smtp-sealed-secret.yaml): Grafana sends
+  # alert mail to the in-cluster Mailpit (grafana-mailpit.yaml). Optional so Grafana still
+  # starts if the Secret is missing; then no alert mail is sent.
   - name: grafana-smtp-sealed
     optional: true
 
