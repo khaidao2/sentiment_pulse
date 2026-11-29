@@ -105,8 +105,10 @@ spec:
               value: "1.20"
             # Discuss chat (KAN-29): the channel id printed by scripts/ytu_staging_odoo_seed.py.
             # The agent refuses to start on anything but a positive integer.
-            - name: YTU_CHAT_CHANNEL_ID
-              value: "3"
+            # Group channel 3 (answered on @mention) and the private chats of thekhai, ytu-uat-kho
+            # and ytu-uat-cskh (8, 9, 10), from odoo/addons/ytu_discuss/setup_chats.py.
+            - name: YTU_CHAT_CHANNEL_IDS
+              value: "3,8,9,10"
             # POST /api/search (KAN-12) over the corpus shipped in the image.
             - name: YTU_SEARCH_CORPUS_DIR
               value: /app/data/search/corpus-v2
