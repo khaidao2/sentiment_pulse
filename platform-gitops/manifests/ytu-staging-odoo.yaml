@@ -114,7 +114,7 @@ spec:
       containers:
         # Install the modules on an empty database, upgrade ytu_commerce on an existing one.
         - name: modules
-          image: ghcr.io/khaidao2/ytu-ops-odoo:sha-215f7c5b25d9@sha256:fe5806f21a3818a74a70430445da15b4092257b14c467935e8550b1c8ca57605
+          image: ghcr.io/khaidao2/ytu-ops-odoo:sha-27c2937943aa@sha256:26ea48849a67c60318010274ea3304cff615cbc6f15ead8ff99d0f4edd801764
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsUser: 100
@@ -191,7 +191,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: odoo
-          image: ghcr.io/khaidao2/ytu-ops-odoo:sha-215f7c5b25d9@sha256:fe5806f21a3818a74a70430445da15b4092257b14c467935e8550b1c8ca57605
+          image: ghcr.io/khaidao2/ytu-ops-odoo:sha-27c2937943aa@sha256:26ea48849a67c60318010274ea3304cff615cbc6f15ead8ff99d0f4edd801764
           imagePullPolicy: IfNotPresent
           command: ["odoo"]
           args: ["--config=/etc/odoo/odoo.conf"]
