@@ -14,6 +14,13 @@
 # - with OUT=<path>, a new `rpc` API key for the chat user, written only to that file (mode 0600);
 #   older keys of that user are removed.
 #
+# - with NOTICE_ROLES (space-separated approver roles), one notice stream per role: a private
+#   channel `YTU thông báo · <role>`, its ytu.discuss.stream, and its own service user
+#   `ytu-notice-<role>-staging` (internal, no password), since the adapter never shares a key
+#   between streams. Logins in NOTICE_MEMBERS join every notice channel. With NOTICE_OUT=<dir>,
+#   a new `rpc` key per role is written to <dir>/<role> (mode 0600), older keys removed.
+#   NOTICE_OK prints each role's stream id (adapter YTU_NOTICE_STREAM_<ROLE>).
+#
 # CHAT_OK prints the channel id (agent YTU_CHAT_CHANNEL_ID) and stream id (adapter
 # YTU_CHAT_STREAM). In the cluster, from the repository root:
 #   kubectl -n ytu-staging exec -i deploy/odoo -- env \
@@ -97,9 +104,42 @@ if out:
     fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as handle:
         handle.write(new_key(chat_user, "ytu-discuss-adapter staging"))
+notice_streams = {}
+members = Users.browse()
+for login in os.environ.get("NOTICE_MEMBERS", "").split():
+    member = Users.search([("login", "=", login)])
+    if not member:
+        raise SystemExit(f"NOTICE_MEMBERS: no active user {login!r}")
+    members |= member
+notice_out = os.environ.get("NOTICE_OUT")
+for role in os.environ.get("NOTICE_ROLES", "").split():
+    slug = role.replace("_", "-")
+    notifier = service_user(f"ytu-notice-{slug}-staging", f"YTU thông báo {role} (staging)")
+    found = Stream.search([("service_user_id", "=", notifier.id)])
+    if found and found.workspace != workspace:
+        raise SystemExit(f"the {role} notice user already serves another workspace")
+    if not found:
+        channel = env["discuss.channel"].sudo().create(
+            {"name": f"YTU thông báo · {role}", "channel_type": "group"}
+        )
+        found = Stream.create(
+            {"workspace": workspace, "channel_id": channel.id, "service_user_id": notifier.id}
+        )
+    for partner in (notifier | members).partner_id:
+        if not Member.search_count(
+            [("channel_id", "=", found.channel_id.id), ("partner_id", "=", partner.id)]
+        ):
+            Member.create({"channel_id": found.channel_id.id, "partner_id": partner.id})
+    if notice_out:
+        fd = os.open(os.path.join(notice_out, role), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as handle:
+            handle.write(new_key(notifier, f"ytu-discuss-adapter notices {role}"))
+    notice_streams[role] = found.id
 env.cr.commit()
 print(f"SEED_OK user={user.id} skus={Sku.search_count([('workspace', '=', workspace)])}")
 print(
     f"CHAT_OK channel_id={stream.channel_id.id} stream_id={stream.id}"
     f" authors={len(stream.author_user_ids)} key_file={out or '-'}"
 )
+if notice_streams:
+    print("NOTICE_OK " + " ".join(f"{role}={sid}" for role, sid in notice_streams.items()))
