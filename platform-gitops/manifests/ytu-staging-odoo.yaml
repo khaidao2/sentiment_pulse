@@ -196,6 +196,11 @@ spec:
           imagePullPolicy: IfNotPresent
           command: ["odoo"]
           args: ["--config=/etc/odoo/odoo.conf"]
+          env:
+            # Test-mode key only: the addon ignores anything but sk_test_/rk_test_.
+            - name: YTU_STRIPE_SECRET_KEY
+              valueFrom:
+                secretKeyRef: {name: odoo-stripe, key: secret-key}
           ports:
             - containerPort: 8069
               name: http
