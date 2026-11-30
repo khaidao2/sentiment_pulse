@@ -103,8 +103,11 @@ spec:
             # KAN-17 (#83 successor): run each loop turn in omp with the `ytu` CLI as its only tool
             # and `ytu-guard` as its pre-tool hook; the door in the agent is the boundary. Unset
             # YTU_AGENT_HARNESS to go back to the in-process loop.
+            # Off since 2026-11-30: omp runs in this container, and the approval API trusts identity
+            # headers from loopback, so a hook bypass could approve as any role. Keep it empty until
+            # the harness runs in its own pod, without that API or this container's secrets.
             - name: YTU_AGENT_HARNESS
-              value: omp
+              value: ""
             # Each omp model call takes 1.7-3.5 s, so a turn of 3-4 calls needs more than the 20 s
             # default. The adapter's YTU_CHAT_TIMEOUT_SECONDS (60) covers this plus the 8 s fallback.
             - name: YTU_HARNESS_SECONDS
