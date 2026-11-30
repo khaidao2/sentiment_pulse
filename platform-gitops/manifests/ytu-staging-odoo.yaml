@@ -115,7 +115,7 @@ spec:
       containers:
         # Install missing modules, upgrade the ytu ones already installed.
         - name: modules
-          image: ghcr.io/khaidao2/ytu-ops-odoo:sha-24fd6ae34b87@sha256:37a029533e540aa13165aea2a20a892c3e1c66c3ada597b446c80fdd79bbee9c
+          image: ghcr.io/khaidao2/ytu-ops-odoo:sha-d756ac3e95ae@sha256:2093974b5f53dfc785b67eceba9cb9d1f7cdf8a3a265e91af30790e9815dfc8a
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsUser: 100
@@ -192,7 +192,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: odoo
-          image: ghcr.io/khaidao2/ytu-ops-odoo:sha-24fd6ae34b87@sha256:37a029533e540aa13165aea2a20a892c3e1c66c3ada597b446c80fdd79bbee9c
+          image: ghcr.io/khaidao2/ytu-ops-odoo:sha-d756ac3e95ae@sha256:2093974b5f53dfc785b67eceba9cb9d1f7cdf8a3a265e91af30790e9815dfc8a
           imagePullPolicy: IfNotPresent
           command: ["odoo"]
           args: ["--config=/etc/odoo/odoo.conf"]
