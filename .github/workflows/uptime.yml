@@ -1,0 +1,67 @@
+name: uptime
+
+# Off-site uptime check for sentpul. Runs on GitHub-hosted runners on purpose:
+# the self-hosted runners live on khaibaai and die with it.
+# On failure it opens one issue labelled `outage` (GitHub notifies the repo
+# owner); on recovery it comments the downtime and closes it.
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  contents: read
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/uptime_probe.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Probe (3 attempts, 60 s apart)
+        id: probe
+        run: |
+          for i in 1 2 3; do
+            if bash scripts/uptime_probe.sh > probe.txt 2>&1; then
+              echo "up=true" >> "$GITHUB_OUTPUT"; cat probe.txt; exit 0
+            fi
+            cat probe.txt; [ "$i" -lt 3 ] && sleep 60
+          done
+          echo "up=false" >> "$GITHUB_OUTPUT"
+
+      - name: Open or close the outage issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UP: ${{ steps.probe.outputs.up }}
+        run: |
+          gh label create outage --color B60205 --description "sentpul is down (uptime workflow)" 2>/dev/null || true
+          open=$(gh issue list --label outage --state open --json number,createdAt --jq '.[0] // empty')
+          now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          if [ "$UP" = "true" ]; then
+            if [ -n "$open" ]; then
+              n=$(jq -r .number <<<"$open"); since=$(jq -r .createdAt <<<"$open")
+              mins=$(( ($(date -u +%s) - $(date -u -d "$since" +%s)) / 60 ))
+              gh issue close "$n" --comment "Recovered at $now, about ${mins} min after this issue opened."
+            fi
+          elif [ -z "$open" ]; then
+            {
+              echo "The uptime probe failed 3 times in a row at $now."
+              echo; echo '```'; cat probe.txt; echo '```'
+              echo; echo "First suspects: power at khaibaai (the only control plane), then the cloudflared tunnel."
+              echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            } > body.md
+            gh issue create --title "sentpul down since $now" --label outage --body-file body.md
+            exit 1
+          else
+            exit 1
+          fi
