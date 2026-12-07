@@ -14,6 +14,14 @@ from airflow import DAG
 from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
 from kubernetes.client import models as k8s
 
+
+# PAUSED 2026-12-07. match_jobs_ai asks a paid model about 200 postings a
+# night, its edges count toward no official figure, and every try since
+# 2026-11-24 was killed at the one-hour timeout and rolled back. The task
+# definition stays below; set this to True to bring it back (fix branch
+# fix/match-jobs-ai-commit-per-posting makes a re-enabled run keep progress).
+MATCH_JOBS_AI_ENABLED = False
+
 default_args = {
     "owner": "airflow",
     "depends_on_past": False,
@@ -229,55 +237,58 @@ with DAG(
     # itself tolerates individual posting failures and goes red only if the
     # failure RATE crosses 25%, so a handful of bad replies is weather and half
     # the batch failing is an outage.
-    match_ai = KubernetesPodOperator(
-        task_id="match_jobs_ai",
-        name="itviec-ai-skill-match",
-        namespace="airflow",
-        image="ghcr.io/khaidao2/sentiment-pulse-reverse-etl:latest",
-        image_pull_policy="Always",
-        cmds=["python"],
-        arguments=["match_jobs_ai.py", "--apply"],
-        in_cluster=True,
-        get_logs=True,
-        on_finish_action="delete_pod",
-        startup_timeout_seconds=600,
-        # 200 postings at one model call each; generous so a slow gateway does
-        # not fail a run that is making progress.
-        execution_timeout=timedelta(hours=1),
-        container_resources=k8s.V1ResourceRequirements(
-            requests={"cpu": "50m", "memory": "128Mi"},
-            limits={"cpu": "500m", "memory": "512Mi"},
-        ),
-        env_vars=[
-            k8s.V1EnvVar(
-                name="POSTGRES_DSN",
-                value_from=k8s.V1EnvVarSource(
-                    secret_key_ref=k8s.V1SecretKeySelector(
-                        name="webapp-postgres-credentials", key="dsn"
-                    )
+    if MATCH_JOBS_AI_ENABLED:
+        match_ai = KubernetesPodOperator(
+            task_id="match_jobs_ai",
+            name="itviec-ai-skill-match",
+            namespace="airflow",
+            image="ghcr.io/khaidao2/sentiment-pulse-reverse-etl:latest",
+            image_pull_policy="Always",
+            cmds=["python"],
+            arguments=["match_jobs_ai.py", "--apply"],
+            in_cluster=True,
+            get_logs=True,
+            on_finish_action="delete_pod",
+            startup_timeout_seconds=600,
+            # 200 postings at one model call each; generous so a slow gateway does
+            # not fail a run that is making progress.
+            execution_timeout=timedelta(hours=1),
+            container_resources=k8s.V1ResourceRequirements(
+                requests={"cpu": "50m", "memory": "128Mi"},
+                limits={"cpu": "500m", "memory": "512Mi"},
+            ),
+            env_vars=[
+                k8s.V1EnvVar(
+                    name="POSTGRES_DSN",
+                    value_from=k8s.V1EnvVarSource(
+                        secret_key_ref=k8s.V1SecretKeySelector(
+                            name="webapp-postgres-credentials", key="dsn"
+                        )
+                    ),
                 ),
-            ),
-            # The three the matcher needs. envFrom would also import
-            # alias/team/user/source, which it has no use for.
-            k8s.V1EnvVar(
-                name="AI_GATEWAY_ENDPOINT",
-                value_from=k8s.V1EnvVarSource(
-                    secret_key_ref=k8s.V1SecretKeySelector(
-                        name="ai-gateway-credentials", key="endpoint")),
-            ),
-            k8s.V1EnvVar(
-                name="AI_GATEWAY_API_KEY",
-                value_from=k8s.V1EnvVarSource(
-                    secret_key_ref=k8s.V1SecretKeySelector(
-                        name="ai-gateway-credentials", key="api_key")),
-            ),
-            k8s.V1EnvVar(
-                name="AI_GATEWAY_MODEL",
-                value_from=k8s.V1EnvVarSource(
-                    secret_key_ref=k8s.V1SecretKeySelector(
-                        name="ai-gateway-credentials", key="model")),
-            ),
-        ],
-    )
+                # The three the matcher needs. envFrom would also import
+                # alias/team/user/source, which it has no use for.
+                k8s.V1EnvVar(
+                    name="AI_GATEWAY_ENDPOINT",
+                    value_from=k8s.V1EnvVarSource(
+                        secret_key_ref=k8s.V1SecretKeySelector(
+                            name="ai-gateway-credentials", key="endpoint")),
+                ),
+                k8s.V1EnvVar(
+                    name="AI_GATEWAY_API_KEY",
+                    value_from=k8s.V1EnvVarSource(
+                        secret_key_ref=k8s.V1SecretKeySelector(
+                            name="ai-gateway-credentials", key="api_key")),
+                ),
+                k8s.V1EnvVar(
+                    name="AI_GATEWAY_MODEL",
+                    value_from=k8s.V1EnvVarSource(
+                        secret_key_ref=k8s.V1SecretKeySelector(
+                            name="ai-gateway-credentials", key="model")),
+                ),
+            ],
+        )
 
-    sync >> [classify_roles, sync_prerequisites, sync_terms, match_ai]
+    sync >> [classify_roles, sync_prerequisites, sync_terms]
+    if MATCH_JOBS_AI_ENABLED:
+        sync >> match_ai
