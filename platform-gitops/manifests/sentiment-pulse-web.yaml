@@ -47,7 +47,7 @@ spec:
         - name: ghcr-pull
       containers:
         - name: web
-          image: ghcr.io/khaidao2/sentiment-pulse-web:sha-ed418de
+          image: ghcr.io/khaidao2/sentiment-pulse-web:sha-f80f17c
           imagePullPolicy: Always
           ports:
             - containerPort: 8000
