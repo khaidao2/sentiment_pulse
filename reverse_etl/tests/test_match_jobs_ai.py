@@ -242,3 +242,20 @@ def test_a_gateway_failure_on_one_job_does_not_abort_the_batch(run, monkeypatch)
 def test_a_high_failure_rate_fails_the_task_but_keeps_good_work(run):
     with pytest.raises(SystemExit, match="failed"):
         run(OSError("down"), pending=tuple((f"j-{i}", "text") for i in range(4)))
+
+
+def test_each_posting_is_committed_as_it_finishes(run):
+    """The DAG kills the pod at one hour. With a single commit at the end that
+    kill rolled back every posting, so the watermark never moved and every
+    night re-paid for the same 200 model calls."""
+    reply = [{"skill": "CI/CD", "confidence": 0.7, "why": "runners"}]
+    _, commits = run(reply, pending=(("j-1", "deploys with GitLab runners"),
+                                     ("j-2", "builds on every merge")))
+    assert len(commits) >= 2, "postings are not committed one at a time"
+
+
+def test_a_spent_time_budget_stops_before_the_next_posting(run):
+    cur, _ = run([{"skill": "CI/CD", "confidence": 0.7, "why": "runners"}],
+                 argv=("--apply", "--budget-seconds", "0"),
+                 pending=(("j-1", "deploys with GitLab runners"),))
+    assert _inserts(cur.calls) == [], "a posting was processed after the budget"
