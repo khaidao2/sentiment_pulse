@@ -49,6 +49,7 @@ import argparse
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 
@@ -68,6 +69,11 @@ MAX_JOBS_PER_RUN = 200
 MAX_FAILURE_RATE = 0.25
 
 TIMEOUT_SECONDS = 60
+
+#: Stop taking new postings after this long. The DAG kills the pod at one hour
+#: (execution_timeout); stopping first lets the run end green with partial
+#: coverage, and the watermark picks up the rest tomorrow.
+RUN_BUDGET_SECONDS = 50 * 60
 
 _SYSTEM = (
     "You label a job posting with the technical skills it requires.\n"
@@ -208,6 +214,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--apply", action="store_true", help="write (default: dry run)")
     ap.add_argument("--limit", type=int, default=MAX_JOBS_PER_RUN)
+    ap.add_argument("--budget-seconds", type=float, default=RUN_BUDGET_SECONDS,
+                    help="stop taking new postings after this many seconds")
     args = ap.parse_args()
 
     endpoint = os.environ.get("AI_GATEWAY_ENDPOINT", "")
@@ -240,9 +248,16 @@ def main() -> None:
         print(f"match_jobs_ai: {len(jobs)} posting(s) to look at "
               f"(budget {args.limit}), model={model}")
 
-        written = failures = empty = 0
+        written = failures = empty = seen = 0
         samples: list[str] = []
+        deadline = time.monotonic() + args.budget_seconds
         for job_id, text in jobs:
+            if time.monotonic() >= deadline:
+                print(f"match_jobs_ai: time budget ({args.budget_seconds:.0f}s) "
+                      f"spent after {seen} posting(s); the rest wait for the "
+                      f"next run.")
+                break
+            seen += 1
             if not text.strip():
                 # Nothing to read. Recorded so it is not re-asked nightly.
                 if args.apply:
@@ -250,6 +265,9 @@ def main() -> None:
                         "INSERT INTO job_model_match (job_id, model, edges) "
                         "VALUES (%s, %s, 0) ON CONFLICT (job_id) DO NOTHING",
                         (job_id, model))
+                    # Commit per posting: a pod killed mid-batch must keep
+                    # what it already paid for, or no night ever advances.
+                    pg.commit()
                 empty += 1
                 continue
             try:
@@ -285,13 +303,14 @@ def main() -> None:
                     "  matched_at = now(), model = EXCLUDED.model, "
                     "  edges = EXCLUDED.edges",
                     (job_id, model, len(edges)))
+                pg.commit()
             written += len(edges)
             if edges and len(samples) < 5:
                 n, c, w = edges[0]
                 samples.append(f"  {job_id[:12]}  {n} ({c:.2f}) — {w[:70]}")
 
-        rate = failures / len(jobs)
-        print(f"\nmatch_jobs_ai: {written} model edge(s) over {len(jobs)} posting(s); "
+        rate = failures / seen if seen else 0.0
+        print(f"\nmatch_jobs_ai: {written} model edge(s) over {seen} posting(s); "
               f"{failures} failed, {empty} had no text")
         if samples:
             print("  sample inferences:")
@@ -305,7 +324,7 @@ def main() -> None:
             # retry cheap.
             pg.commit()
             raise SystemExit(
-                f"match_jobs_ai: {failures}/{len(jobs)} postings failed "
+                f"match_jobs_ai: {failures}/{seen} postings failed "
                 f"({rate:.0%}, limit {MAX_FAILURE_RATE:.0%}). Committed the "
                 f"{written} edge(s) that succeeded; failing so this is visible."
             )
