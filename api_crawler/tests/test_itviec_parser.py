@@ -67,7 +67,41 @@ def test_jsonld_fields(record):
     assert record["company_industry"] == "Information Technology"
     assert record["country"] == "VN"
     assert record["min_years_experience"] == 0          # 10 months // 12
+    assert record["posted_date"] == "2026-05-28"
     assert isinstance(record["posted_days_ago"], int) and record["posted_days_ago"] >= 0
+
+
+def test_posting_dates_ict_boundary_and_offset_timestamp():
+    from datetime import UTC, datetime
+
+    from api_crawler.jobs.itviec.parser import ItviecParser
+
+    def _page(date_posted: str | None) -> str:
+        dp = f',"datePosted":"{date_posted}"' if date_posted is not None else ""
+        return (
+            '<html><head><link rel="canonical" href="https://itviec.com/it-jobs/x-1">'
+            '<script type="application/ld+json">'
+            '{"@type":"JobPosting","title":"X"' + dp + "}</script>"
+            "</head><body><h1>X</h1></body></html>"
+        )
+
+    # 2026-12-08T17:30Z == 2026-12-09T00:30+07:00 -> same ICT calendar day (0, not -1)
+    boundary = datetime(2026, 12, 8, 17, 30, tzinfo=UTC)
+    rec = next(iter(ItviecParser(now=boundary).parse(_page("2026-12-09"))))
+    assert rec["posted_date"] == "2026-12-09"
+    assert rec["posted_days_ago"] == 0
+
+    # datePosted with '+07:00' time part
+    later = datetime(2026, 12, 11, 2, 0, tzinfo=UTC)
+    rec_ts = next(
+        iter(ItviecParser(now=later).parse(_page("2026-12-09T09:00:00+07:00")))
+    )
+    assert rec_ts["posted_date"] == "2026-12-09"
+    assert rec_ts["posted_days_ago"] == 2
+
+    rec_none = next(iter(ItviecParser(now=later).parse(_page(None))))
+    assert rec_none["posted_date"] is None
+    assert rec_none["posted_days_ago"] is None
 
 
 def test_description_covers_the_whole_section_not_just_the_first_block(record):

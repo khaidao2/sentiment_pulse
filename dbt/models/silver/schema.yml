@@ -18,6 +18,8 @@ models:
         description: "Fingerprint of content fields; a new value = the posting changed."
         data_tests:
           - not_null
+      - name: posted_date
+        description: "Calendar date the posting was published in Asia/Ho_Chi_Minh (Nullable(Date); falls back to crawled_at - posted_days_ago for older raw files)."
 
   - name: silver_current
     description: "Latest crawl per job_id — current state for serving / reverse ETL."
@@ -30,6 +32,8 @@ models:
       - name: crawled_at
         data_tests:
           - not_null
+      - name: posted_date
+        description: "Calendar date the posting was published in Asia/Ho_Chi_Minh (Nullable(Date))."
 
   - name: silver_courses
     description: "Latest crawl per course id — the catalogue the skill matcher reads."

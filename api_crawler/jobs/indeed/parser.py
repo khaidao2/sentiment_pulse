@@ -39,6 +39,7 @@ import re
 from collections.abc import Iterable
 from datetime import UTC, datetime
 
+from api_crawler.shared.dates import posting_dates_from_epoch_ms
 from api_crawler.shared.ports.parser import IParser
 
 _LOG = logging.getLogger(__name__)
@@ -66,6 +67,9 @@ _ELLIPSIS = re.compile(r"[…]|\.\.\.\s*$")
 
 
 class IndeedParser(IParser):
+    def __init__(self, *, now: datetime | None = None) -> None:
+        self._now = now
+
     def parse(self, raw: str) -> Iterable[dict]:
         for card in self._cards(raw):
             record = self._record(card)
@@ -136,6 +140,7 @@ class IndeedParser(IParser):
         # STORED: nothing here requests it, because robots forbids /viewjob.
         job_url = f"{_BASE}/viewjob?jk={jobkey}"
         salary_type, salary_min, salary_max, currency = self._salary(card)
+        posted_date, posted_days = self._posting_dates(card)
 
         return {
             "title": title,
@@ -148,7 +153,7 @@ class IndeedParser(IParser):
             "location": (card.get("formattedLocation")
                          or card.get("jobLocationCity") or "").strip(),
             "work_arrangement": "REMOTE" if card.get("remoteLocation") else "AT_OFFICE",
-            "posted_days_ago": self._posted_days_ago(card),
+            "posted_days_ago": posted_days,
             "company_type": None,
             "company_industry": None,
             "company_size": None,
@@ -170,6 +175,7 @@ class IndeedParser(IParser):
             "job_id": hashlib.sha256(job_url.encode("utf-8")).hexdigest(),
             "crawled_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "source": "indeed",
+            "posted_date": posted_date,
         }
 
     def _company_url(self, card: dict) -> str | None:
@@ -204,17 +210,12 @@ class IndeedParser(IParser):
                 out.append(str(label).strip())
         return list(dict.fromkeys(out))
 
-    def _posted_days_ago(self, card: dict) -> int | None:
+    def _posting_dates(self, card: dict) -> tuple[str | None, int | None]:
         """From `pubDate` (epoch ms), not the "30+ ngày trước" wording.
 
         The relative string is capped and localized; the epoch is neither.
         """
-        raw = card.get("pubDate")
-        if not isinstance(raw, (int, float)):
-            return None
-        posted = datetime.fromtimestamp(raw / 1000.0, tz=UTC)
-        days = (datetime.now(UTC) - posted).days
-        return days if 0 <= days <= _INT32_MAX else None
+        return posting_dates_from_epoch_ms(card.get("pubDate"), now=self._now)
 
     # ── salary ─────────────────────────────────────────────────────────────
     def _salary(self, card: dict) -> tuple[str, int | None, int | None, str]:

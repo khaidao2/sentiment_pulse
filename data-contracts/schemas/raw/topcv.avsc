@@ -247,6 +247,12 @@
       "type": "string",
       "default": "topcv",
       "doc": "Origin site of the posting. Defaults to 'topcv'; distinguishes sources once more crawlers land in the same tables."
+    },
+    {
+      "name": "posted_date",
+      "type": ["null", "string"],
+      "default": null,
+      "doc": "Calendar date the posting was published in Asia/Ho_Chi_Minh (ISO 'YYYY-MM-DD'). Null if unknown."
     }
   ]
 }

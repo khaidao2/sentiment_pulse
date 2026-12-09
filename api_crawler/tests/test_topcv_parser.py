@@ -19,7 +19,7 @@ data-contracts/src on sys.path.
 """
 
 import hashlib
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -84,9 +84,9 @@ def test_canonical_field_names_present(record):
     expected = {
         "job_id", "job_url", "title", "salary_type", "salary_min_usd",
         "salary_max_usd", "currency", "location", "work_arrangement",
-        "posted_days_ago", "min_years_experience", "description", "crawled_at",
-        "source", "tech_stack", "skills", "benefits", "company_name",
-        "company_url", "company_industry", "country",
+        "posted_days_ago", "posted_date", "min_years_experience", "description",
+        "crawled_at", "source", "tech_stack", "skills", "benefits",
+        "company_name", "company_url", "company_industry", "country",
     }
     assert expected <= set(record)
 
@@ -110,7 +110,27 @@ def test_jsonld_fields(record):
     assert record["country"] == "VN"
     assert record["company_size"] == "100-499 nhân viên"
     assert record["min_years_experience"] == 1  # 12 months // 12
+    assert record["posted_date"] == "2026-10-20"
     assert isinstance(record["posted_days_ago"], int) and record["posted_days_ago"] >= 0
+
+
+def test_posting_dates_deterministic_ict_and_offset(detail_html):
+    now = datetime(2026, 10, 25, 1, 0, tzinfo=UTC)  # 2026-10-25T08:00+07:00
+    rec = next(iter(TopcvParser(vnd_per_usd=VND_PER_USD, now=now).parse(detail_html)))
+    assert rec["posted_date"] == "2026-10-20"
+    assert rec["posted_days_ago"] == 5
+
+    # ICT midnight boundary: 2026-12-08T17:30Z is 2026-12-09T00:30+07:00
+    boundary = datetime(2026, 12, 8, 17, 30, tzinfo=UTC)
+    assert TopcvParser(now=boundary)._posting_dates({"datePosted": "2026-12-09"}) == (
+        "2026-12-09",
+        0,
+    )
+    # datePosted with '+07:00' time part
+    later = datetime(2026, 12, 11, 2, 0, tzinfo=UTC)
+    assert TopcvParser(now=later)._posting_dates(
+        {"datePosted": "2026-12-09T09:00:00+07:00"}
+    ) == ("2026-12-09", 2)
 
 
 def test_tech_stack_from_skill_chips(record):

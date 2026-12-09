@@ -14,7 +14,7 @@ conftest.py still puts the repo root and data-contracts/src on sys.path.
 """
 
 import hashlib
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -164,7 +164,29 @@ def test_jsonld_fields(record, salary_record):
     assert record["country"] == "VN"
     assert record["min_years_experience"] == 1          # 12 months // 12
     assert salary_record["min_years_experience"] == 3   # 36 months // 12
+    assert record["posted_date"] == "2026-10-29"
+    assert salary_record["posted_date"] == "2026-10-29"
     assert isinstance(record["posted_days_ago"], int) and record["posted_days_ago"] >= 0
+
+
+def test_posting_dates_late_utc_z_and_ict_boundary():
+    # 'Z' timestamp late in UTC day (18:30Z -> 01:30 ICT next day)
+    now = datetime(2026, 10, 31, 0, 0, tzinfo=UTC)  # 2026-10-31T07:00+07:00
+    assert CareerVietParser(now=now)._posting_dates(
+        {"datePosted": "2026-10-29T18:30:00.000Z"}
+    ) == ("2026-10-30", 1)
+
+    # ICT midnight boundary: 2026-12-08T17:30Z == 2026-12-09T00:30+07:00 -> 0, not -1
+    boundary = datetime(2026, 12, 8, 17, 30, tzinfo=UTC)
+    assert CareerVietParser(now=boundary)._posting_dates(
+        {"datePosted": "2026-12-09"}
+    ) == ("2026-12-09", 0)
+
+    # datePosted with '+07:00' time part
+    later = datetime(2026, 12, 11, 2, 0, tzinfo=UTC)
+    assert CareerVietParser(now=later)._posting_dates(
+        {"datePosted": "2026-12-09T09:00:00+07:00"}
+    ) == ("2026-12-09", 2)
 
 
 # ── source navigation (pure functions, no network) ────────────────────────

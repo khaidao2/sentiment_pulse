@@ -38,6 +38,10 @@ INFRA = {
 # HTML parsing. A parser's whole job, and nothing else's business.
 HTML = {"bs4"}
 
+# Pure stdlib domain helpers shared across parsers. Kept dependency-free
+# (no third-party or package imports) so parsers stay pure.
+PARSER_SHARED = {f"{PKG_NAME}.shared.dates"}
+
 
 def _module_imports(path: Path) -> set[str]:
     """Top-level module names imported by `path`, at any nesting depth."""
@@ -133,9 +137,27 @@ def test_parsers_only_parse():
         )
 
         for mod in _internal(names):
-            assert ".ports." in mod or mod.endswith(".ports"), (
-                f"{rel} imports {mod}; a parser may only import the parser port"
+            assert ".ports." in mod or mod.endswith(".ports") or mod in PARSER_SHARED, (
+                f"{rel} imports {mod}; a parser may only import the parser port "
+                f"or pure shared helpers ({sorted(PARSER_SHARED)})"
             )
+
+
+def test_parser_shared_helpers_depend_on_nothing():
+    """Pure helpers shared by parsers must stay stdlib-only, like ports."""
+    for mod in sorted(PARSER_SHARED):
+        rel = Path(*mod.split(".")[1:]).with_suffix(".py")
+        path = PKG / rel
+        assert path.exists(), f"{rel} listed in PARSER_SHARED does not exist"
+        names = _module_imports(path)
+        assert not _third_party(names), (
+            f"{rel} imports third-party {sorted(_third_party(names))}; "
+            "a shared parser helper must be stdlib-only"
+        )
+        assert not _internal(names), (
+            f"{rel} imports {sorted(_internal(names))}; "
+            "a shared parser helper may not depend on anything in the package"
+        )
 
 
 def test_adapters_do_not_import_the_domain():

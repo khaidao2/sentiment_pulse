@@ -14,15 +14,25 @@
     engine="ReplacingMergeTree",
     order_by="(job_id, content_hash)",
     incremental_strategy="append",
+    on_schema_change="append_new_columns",
     settings={"allow_nullable_key": 1}
 ) }}
 
 select
     -- job_id is Nullable(String) in bronze; we filter out nulls below, so make it
     -- a clean non-null String — a sorting key can't be Nullable without a flag.
-    * replace (assumeNotNull(job_id) as job_id),
+    -- posted_date is carried as Nullable(Date); raw files predating the column
+    -- arrive as NULL and fall back to crawled_at - posted_days_ago.
+    * replace (
+        assumeNotNull(job_id) as job_id,
+        coalesce(
+            toDateOrNull(posted_date),
+            toDate(parseDateTimeBestEffortOrNull(crawled_at)) - posted_days_ago
+        ) as posted_date
+    ),
     -- "did the posting change?" fingerprint over the meaningful content fields.
     -- Extend this list if you want more fields to count as a change.
+    -- Keep posted_date out of content_hash so existing rows do not churn.
     cityHash64(
         title,
         salary_type,

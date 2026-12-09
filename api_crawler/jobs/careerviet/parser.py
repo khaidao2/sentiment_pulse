@@ -24,10 +24,11 @@ import hashlib
 import json
 import re
 from collections.abc import Iterable
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 
 from bs4 import BeautifulSoup, Tag
 
+from api_crawler.shared.dates import posting_dates_from_iso
 from api_crawler.shared.ports.parser import IParser
 
 _WS = re.compile(r"\s+")
@@ -70,8 +71,14 @@ DEFAULT_VND_PER_USD = 25_000.0
 
 
 class CareerVietParser(IParser):
-    def __init__(self, vnd_per_usd: float = DEFAULT_VND_PER_USD) -> None:
+    def __init__(
+        self,
+        vnd_per_usd: float = DEFAULT_VND_PER_USD,
+        *,
+        now: datetime | None = None,
+    ) -> None:
         self._vnd_per_usd = vnd_per_usd
+        self._now = now
 
     def parse(self, raw: str) -> Iterable[dict]:
         soup = BeautifulSoup(raw, "html.parser")
@@ -93,6 +100,7 @@ class CareerVietParser(IParser):
 
         salary_type, salary_min, salary_max, currency = self._salary(soup, ld)
         description = self._section_text(soup, _H_DESCRIPTION)
+        posted_date, posted_days = self._posting_dates(ld)
 
         record = {
             "title": title,
@@ -104,7 +112,7 @@ class CareerVietParser(IParser):
             "currency": currency,
             "location": self._location(soup, ld),
             "work_arrangement": self._work_arrangement(title, description),
-            "posted_days_ago": self._posted_days_ago(ld),
+            "posted_days_ago": posted_days,
             "company_type": None,
             "company_industry": ld.get("industry") or self._detail_item(soup, "Ngành nghề"),
             "company_size": None,
@@ -123,6 +131,7 @@ class CareerVietParser(IParser):
             "job_id": job_id,
             "crawled_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "source": "careerviet",
+            "posted_date": posted_date,
         }
         yield record
 
@@ -161,16 +170,8 @@ class CareerVietParser(IParser):
     def _country(self, ld: dict) -> str | None:
         return self._address(ld).get("addressCountry") or None
 
-    def _posted_days_ago(self, ld: dict) -> int | None:
-        # CareerViet serves a full timestamp ("2026-10-29T09:09:18.141Z"), so
-        # take the date part rather than relying on fromisoformat's tz handling.
-        ds = ld.get("datePosted")
-        if not isinstance(ds, str) or len(ds) < 10:
-            return None
-        try:
-            return max((date.today() - date.fromisoformat(ds[:10])).days, 0)
-        except ValueError:
-            return None
+    def _posting_dates(self, ld: dict) -> tuple[str | None, int | None]:
+        return posting_dates_from_iso(ld.get("datePosted"), now=self._now)
 
     def _job_url(self, soup: BeautifulSoup, ld: dict) -> str | None:
         """Canonical URL of this posting — the natural key.

@@ -2,7 +2,7 @@
 and CrawlService: boundaries, defaults and branches the original suite left
 unpinned. Each test names the mutant class it kills."""
 
-from datetime import date, timedelta
+from datetime import UTC, datetime
 
 import pytest
 from bs4 import BeautifulSoup
@@ -66,26 +66,37 @@ def test_careerviet_int32_bounds():
     assert p._int32("x") is None
 
 
-# ── posted_days_ago ────────────────────────────────────────────────────────
-def test_careerviet_posted_days_ago():
-    p = CareerVietParser()
-    d10 = date.today() - timedelta(days=10)
-    assert p._posted_days_ago({"datePosted": d10.isoformat()}) == 10        # len==10 accepted
-    assert p._posted_days_ago({"datePosted": d10.isoformat() + "T09:09:18.141Z"}) == 10  # [:11]
-    future = (date.today() + timedelta(days=5)).isoformat()
-    assert p._posted_days_ago({"datePosted": future}) == 0                  # max(.., 0)
-    assert p._posted_days_ago({"datePosted": "2026-1-1"}) is None           # len < 10
-    assert p._posted_days_ago({"datePosted": 20261029}) is None             # not a str
-    assert p._posted_days_ago({}) is None
-    assert p._posted_days_ago({"datePosted": "not-a-date!"}) is None
+# ── posting_dates (posted_date + posted_days_ago in ICT) ───────────────────
+def test_careerviet_posting_dates():
+    now = datetime(2026, 11, 8, 2, 0, tzinfo=UTC)  # 2026-11-08T09:00+07:00
+    p = CareerVietParser(now=now)
+    assert p._posting_dates({"datePosted": "2026-10-29"}) == ("2026-10-29", 10)
+    assert p._posting_dates({"datePosted": "2026-10-29T09:09:18.141Z"}) == ("2026-10-29", 10)
+    # Late UTC 'Z' timestamp crosses midnight into next ICT calendar day.
+    assert p._posting_dates({"datePosted": "2026-10-29T18:30:00.000Z"}) == ("2026-10-30", 9)
+    assert p._posting_dates({"datePosted": "2026-10-29T09:00:00+07:00"}) == ("2026-10-29", 10)
+    # Future date clamped to 0.
+    assert p._posting_dates({"datePosted": "2026-11-13"}) == ("2026-11-13", 0)
+    # ICT midnight boundary: 2026-12-08T17:30Z == 2026-12-09T00:30+07:00 -> 0, not -1.
+    p_boundary = CareerVietParser(now=datetime(2026, 12, 8, 17, 30, tzinfo=UTC))
+    assert p_boundary._posting_dates({"datePosted": "2026-12-09"}) == ("2026-12-09", 0)
+    assert p._posting_dates({"datePosted": "2026-1-1"}) == (None, None)
+    assert p._posting_dates({"datePosted": 20261029}) == (None, None)
+    assert p._posting_dates({}) == (None, None)
+    assert p._posting_dates({"datePosted": "not-a-date!"}) == (None, None)
 
 
-def test_topcv_posted_days_ago():
-    p = TopcvParser()
-    assert p._posted_days_ago({"datePosted": (date.today() - timedelta(days=3)).isoformat()}) == 3
-    assert p._posted_days_ago({"datePosted": ""}) is None     # `(ds) or True`
-    assert p._posted_days_ago({}) is None
-    assert p._posted_days_ago({"datePosted": "garbage"}) is None
+def test_topcv_posting_dates():
+    now = datetime(2026, 11, 8, 2, 0, tzinfo=UTC)  # 2026-11-08T09:00+07:00
+    p = TopcvParser(now=now)
+    assert p._posting_dates({"datePosted": "2026-11-05"}) == ("2026-11-05", 3)
+    assert p._posting_dates({"datePosted": "2026-11-05T09:00:00+07:00"}) == ("2026-11-05", 3)
+    assert p._posting_dates({"datePosted": "2026-11-13"}) == ("2026-11-13", 0)
+    p_boundary = TopcvParser(now=datetime(2026, 12, 8, 17, 30, tzinfo=UTC))
+    assert p_boundary._posting_dates({"datePosted": "2026-12-09"}) == ("2026-12-09", 0)
+    assert p._posting_dates({"datePosted": ""}) == (None, None)
+    assert p._posting_dates({}) == (None, None)
+    assert p._posting_dates({"datePosted": "garbage"}) == (None, None)
 
 
 # ── min years of experience: months // 12 ──────────────────────────────────

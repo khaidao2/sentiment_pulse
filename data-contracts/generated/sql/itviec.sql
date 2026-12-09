@@ -26,7 +26,8 @@ CREATE TABLE IF NOT EXISTS itviec (
     `job_url` Nullable(String),
     `job_id` Nullable(String),
     `crawled_at` String,
-    `source` String
+    `source` String,
+    `posted_date` Nullable(String)
 ) ENGINE = ReplacingMergeTree()
 ORDER BY job_id
 SETTINGS allow_nullable_key = 1;

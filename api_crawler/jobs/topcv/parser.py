@@ -25,10 +25,11 @@ import hashlib
 import json
 import re
 from collections.abc import Iterable
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 
 from bs4 import BeautifulSoup, Tag
 
+from api_crawler.shared.dates import posting_dates_from_iso
 from api_crawler.shared.ports.parser import IParser
 
 _WS = re.compile(r"\s+")
@@ -68,8 +69,14 @@ DEFAULT_VND_PER_USD = 25_000.0
 
 
 class TopcvParser(IParser):
-    def __init__(self, vnd_per_usd: float = DEFAULT_VND_PER_USD) -> None:
+    def __init__(
+        self,
+        vnd_per_usd: float = DEFAULT_VND_PER_USD,
+        *,
+        now: datetime | None = None,
+    ) -> None:
         self._vnd_per_usd = vnd_per_usd
+        self._now = now
 
     def parse(self, raw: str) -> Iterable[dict]:
         soup = BeautifulSoup(raw, "html.parser")
@@ -91,6 +98,7 @@ class TopcvParser(IParser):
 
         sections = self._description_sections(ld)
         salary = self._salary(ld)
+        posted_date, posted_days = self._posting_dates(ld)
 
         record = {
             "title": title,
@@ -104,7 +112,7 @@ class TopcvParser(IParser):
             "currency": salary["currency"],
             "location": self._location(ld, soup),
             "work_arrangement": self._work_arrangement(soup),
-            "posted_days_ago": self._posted_days_ago(ld),
+            "posted_days_ago": posted_days,
             "company_type": None,
             "company_industry": self._str(ld.get("industry")),
             "company_size": self._company_size(soup),
@@ -128,6 +136,7 @@ class TopcvParser(IParser):
             "job_id": job_id,
             "crawled_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "source": "topcv",
+            "posted_date": posted_date,
         }
         yield record
 
@@ -175,12 +184,8 @@ class TopcvParser(IParser):
         )
         return value or self._text(soup.select_one(".address .city-text")) or ""
 
-    def _posted_days_ago(self, ld: dict) -> int | None:
-        ds = ld.get("datePosted")
-        try:
-            return (date.today() - date.fromisoformat(ds)).days if ds else None
-        except (ValueError, TypeError):
-            return None
+    def _posting_dates(self, ld: dict) -> tuple[str | None, int | None]:
+        return posting_dates_from_iso(ld.get("datePosted"), now=self._now)
 
     def _min_years_experience(self, ld: dict) -> int | None:
         exp = ld.get("experienceRequirements")

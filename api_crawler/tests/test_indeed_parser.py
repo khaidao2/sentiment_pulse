@@ -16,6 +16,7 @@ data-contracts/src on sys.path.
 """
 
 import hashlib
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -107,10 +108,31 @@ def test_a_truncated_snippet_says_it_was_truncated(records):
 
 
 def test_posted_days_ago_comes_from_the_epoch(records):
+    assert [r["posted_date"] for r in records] == [
+        "2025-10-06",
+        "2026-05-22",
+        "2026-10-07",
+    ]
     assert all(
         r["posted_days_ago"] is None or r["posted_days_ago"] >= 0 for r in records
     )
     assert any(r["posted_days_ago"] is not None for r in records)
+
+
+def test_posting_dates_19d20h_is_20_calendar_days():
+    # Fixture card 2 has pubDate 1791349200000 = 2026-10-07T05:00:00Z (12:00 ICT).
+    # 19d20h later is 2026-10-27T01:00:00Z (08:00 ICT) -> 20 ICT calendar days.
+    html = (_FIXTURES / "indeed_search.html").read_text(encoding="utf-8")
+    now = datetime(2026, 10, 27, 1, 0, tzinfo=UTC)
+    recs = list(IndeedParser(now=now).parse(html))
+    assert recs[2]["posted_date"] == "2026-10-07"
+    assert recs[2]["posted_days_ago"] == 20
+
+
+@pytest.mark.parametrize("bad_pub_date", [0, -1, True, False, 10**20, None, "1791349200000"])
+def test_posting_dates_rejects_invalid_pub_date(bad_pub_date):
+    now = datetime(2026, 12, 9, 0, 0, tzinfo=UTC)
+    assert IndeedParser(now=now)._posting_dates({"pubDate": bad_pub_date}) == (None, None)
 
 
 # ── salary ────────────────────────────────────────────────────────────────

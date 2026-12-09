@@ -247,6 +247,12 @@
       "type": "string",
       "default": "careerviet",
       "doc": "Origin site of the posting. Always 'careerviet' for this topic."
+    },
+    {
+      "name": "posted_date",
+      "type": ["null", "string"],
+      "default": null,
+      "doc": "Calendar date the posting was published in Asia/Ho_Chi_Minh (ISO 'YYYY-MM-DD'). Null if unknown."
     }
   ]
 }
