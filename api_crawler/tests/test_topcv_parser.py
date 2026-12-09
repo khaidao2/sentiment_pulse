@@ -131,6 +131,12 @@ def test_posting_dates_deterministic_ict_and_offset(detail_html):
     assert TopcvParser(now=later)._posting_dates(
         {"datePosted": "2026-12-09T09:00:00+07:00"}
     ) == ("2026-12-09", 2)
+    # Old dates (> 365 days) are NOT nulled for TopCV (max_age_days is Indeed-only).
+    ref_now = datetime(2026, 12, 9, 2, 0, tzinfo=UTC)
+    assert TopcvParser(now=ref_now)._posting_dates({"datePosted": "2016-08-23"}) == (
+        "2016-08-23",
+        3760,
+    )
 
 
 def test_tech_stack_from_skill_chips(record):

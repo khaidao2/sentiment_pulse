@@ -84,6 +84,9 @@ def test_careerviet_posting_dates():
     assert p._posting_dates({"datePosted": 20261029}) == (None, None)
     assert p._posting_dates({}) == (None, None)
     assert p._posting_dates({"datePosted": "not-a-date!"}) == (None, None)
+    # Old dates (> 365 days) are unaffected on CareerViet.
+    p_old = CareerVietParser(now=datetime(2026, 12, 9, 2, 0, tzinfo=UTC))
+    assert p_old._posting_dates({"datePosted": "2016-08-23"}) == ("2016-08-23", 3760)
 
 
 def test_topcv_posting_dates():
@@ -97,6 +100,9 @@ def test_topcv_posting_dates():
     assert p._posting_dates({"datePosted": ""}) == (None, None)
     assert p._posting_dates({}) == (None, None)
     assert p._posting_dates({"datePosted": "garbage"}) == (None, None)
+    # Old dates (> 365 days) are unaffected on TopCV.
+    p_old = TopcvParser(now=datetime(2026, 12, 9, 2, 0, tzinfo=UTC))
+    assert p_old._posting_dates({"datePosted": "2016-08-23"}) == ("2016-08-23", 3760)
 
 
 # ── min years of experience: months // 12 ──────────────────────────────────

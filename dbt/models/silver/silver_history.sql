@@ -23,12 +23,27 @@ select
     -- a clean non-null String — a sorting key can't be Nullable without a flag.
     -- posted_date is carried as Nullable(Date); raw files predating the column
     -- arrive as NULL and fall back to crawled_at - posted_days_ago.
+    -- Indeed pubDate keeps the original publish date of re-listed ads (and old
+    -- raw Indeed files still carry large posted_days_ago), so Indeed dates more
+    -- than 365 days before crawled_at are nulled; other sources are unchanged.
     * replace (
         assumeNotNull(job_id) as job_id,
-        coalesce(
-            toDateOrNull(posted_date),
-            toDate(parseDateTimeBestEffortOrNull(crawled_at)) - posted_days_ago
-        ) as posted_date
+        case
+            when source = 'indeed'
+                and dateDiff(
+                    'day',
+                    coalesce(
+                        toDateOrNull(posted_date),
+                        toDate(parseDateTimeBestEffortOrNull(crawled_at)) - posted_days_ago
+                    ),
+                    toDate(parseDateTimeBestEffortOrNull(crawled_at))
+                ) > 365
+            then null
+            else coalesce(
+                toDateOrNull(posted_date),
+                toDate(parseDateTimeBestEffortOrNull(crawled_at)) - posted_days_ago
+            )
+        end as posted_date
     ),
     -- "did the posting change?" fingerprint over the meaningful content fields.
     -- Extend this list if you want more fields to count as a change.

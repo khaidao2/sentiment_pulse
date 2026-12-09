@@ -63,6 +63,10 @@ _MIN_PLAUSIBLE_VND_MONTH = 2_000_000
 #: The same floor in USD, for the rare card that quotes dollars.
 _MIN_PLAUSIBLE_USD_MONTH = 80
 
+#: Indeed's `pubDate` keeps the original publish date of re-listed ads, so
+#: postings older than a year are treated as having an unknown publish date.
+MAX_POSTED_AGE_DAYS = 365
+
 _ELLIPSIS = re.compile(r"[…]|\.\.\.\s*$")
 
 
@@ -214,8 +218,14 @@ class IndeedParser(IParser):
         """From `pubDate` (epoch ms), not the "30+ ngày trước" wording.
 
         The relative string is capped and localized; the epoch is neither.
+        Ages above MAX_POSTED_AGE_DAYS are nulled because Indeed pubDate keeps
+        the original publish date of re-listed ads.
         """
-        return posting_dates_from_epoch_ms(card.get("pubDate"), now=self._now)
+        return posting_dates_from_epoch_ms(
+            card.get("pubDate"),
+            now=self._now,
+            max_age_days=MAX_POSTED_AGE_DAYS,
+        )
 
     # ── salary ─────────────────────────────────────────────────────────────
     def _salary(self, card: dict) -> tuple[str, int | None, int | None, str]:

@@ -103,6 +103,12 @@ def test_posting_dates_ict_boundary_and_offset_timestamp():
     assert rec_none["posted_date"] is None
     assert rec_none["posted_days_ago"] is None
 
+    # Old dates (> 365 days) are NOT nulled for ITviec (max_age_days is Indeed-only).
+    ref_now = datetime(2026, 12, 9, 2, 0, tzinfo=UTC)
+    rec_old = next(iter(ItviecParser(now=ref_now).parse(_page("2016-08-23"))))
+    assert rec_old["posted_date"] == "2016-08-23"
+    assert rec_old["posted_days_ago"] == 3760
+
 
 def test_description_covers_the_whole_section_not_just_the_first_block(record):
     """Regression: `description` used to read only h.find_next_sibling().

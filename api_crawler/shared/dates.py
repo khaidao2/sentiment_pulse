@@ -76,21 +76,47 @@ def posted_days_ago(
     return max((_today_ict(now) - posted_date).days, 0)
 
 
-def posting_dates_from_iso(
-    raw: object, *, now: datetime | None = None
+def _format_posting_dates(
+    posted: date | None,
+    *,
+    now: datetime | None = None,
+    max_age_days: int | None = None,
 ) -> tuple[str | None, int | None]:
-    """Return ``(posted_date_iso, posted_days_ago)`` from an ISO datePosted."""
-    posted = parse_iso_posted_date(raw)
     if posted is None:
         return None, None
-    return posted.isoformat(), posted_days_ago(posted, now=now)
+    age = (_today_ict(now) - posted).days
+    if max_age_days is not None and age > max_age_days:
+        return None, None
+    return posted.isoformat(), max(age, 0)
+
+
+def posting_dates_from_iso(
+    raw: object,
+    *,
+    now: datetime | None = None,
+    max_age_days: int | None = None,
+) -> tuple[str | None, int | None]:
+    """Return ``(posted_date_iso, posted_days_ago)`` from an ISO datePosted.
+
+    When ``max_age_days`` is set and ``(today_ict - posted_date).days > max_age_days``,
+    both values are returned as ``None``.
+    """
+    return _format_posting_dates(
+        parse_iso_posted_date(raw), now=now, max_age_days=max_age_days
+    )
 
 
 def posting_dates_from_epoch_ms(
-    raw: object, *, now: datetime | None = None
+    raw: object,
+    *,
+    now: datetime | None = None,
+    max_age_days: int | None = None,
 ) -> tuple[str | None, int | None]:
-    """Return ``(posted_date_iso, posted_days_ago)`` from an epoch-ms pubDate."""
-    posted = parse_epoch_ms_posted_date(raw)
-    if posted is None:
-        return None, None
-    return posted.isoformat(), posted_days_ago(posted, now=now)
+    """Return ``(posted_date_iso, posted_days_ago)`` from an epoch-ms pubDate.
+
+    When ``max_age_days`` is set and ``(today_ict - posted_date).days > max_age_days``,
+    both values are returned as ``None``.
+    """
+    return _format_posting_dates(
+        parse_epoch_ms_posted_date(raw), now=now, max_age_days=max_age_days
+    )

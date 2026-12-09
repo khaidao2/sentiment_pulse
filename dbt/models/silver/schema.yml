@@ -19,7 +19,7 @@ models:
         data_tests:
           - not_null
       - name: posted_date
-        description: "Calendar date the posting was published in Asia/Ho_Chi_Minh (Nullable(Date); falls back to crawled_at - posted_days_ago for older raw files)."
+        description: "Calendar date the posting was published in Asia/Ho_Chi_Minh (Nullable(Date); falls back to crawled_at - posted_days_ago for older raw files). Nulled for Indeed postings more than 365 days before crawled_at because Indeed pubDate keeps the original publish date of re-listed ads."
 
   - name: silver_current
     description: "Latest crawl per job_id — current state for serving / reverse ETL."
@@ -33,7 +33,7 @@ models:
         data_tests:
           - not_null
       - name: posted_date
-        description: "Calendar date the posting was published in Asia/Ho_Chi_Minh (Nullable(Date))."
+        description: "Calendar date the posting was published in Asia/Ho_Chi_Minh (Nullable(Date); null for Indeed postings more than 365 days before crawled_at because Indeed pubDate keeps the original publish date of re-listed ads)."
 
   - name: silver_courses
     description: "Latest crawl per course id — the catalogue the skill matcher reads."

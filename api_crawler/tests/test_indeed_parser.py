@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from api_crawler.jobs.indeed.parser import IndeedParser
+from api_crawler.jobs.indeed.parser import MAX_POSTED_AGE_DAYS, IndeedParser
 from api_crawler.jobs.indeed.source import IndeedSource
 from sentpul.validator import load_avro_schema, validate_record
 
@@ -35,10 +35,13 @@ _SCHEMA_PATH = (
 )
 
 
+_FIXTURE_NOW = datetime(2026, 10, 27, 1, 0, tzinfo=UTC)
+
+
 @pytest.fixture(scope="module")
 def records() -> list:
     html = (_FIXTURES / "indeed_search.html").read_text(encoding="utf-8")
-    return list(IndeedParser().parse(html))
+    return list(IndeedParser(now=_FIXTURE_NOW).parse(html))
 
 
 @pytest.fixture(scope="module")
@@ -108,15 +111,42 @@ def test_a_truncated_snippet_says_it_was_truncated(records):
 
 
 def test_posted_days_ago_comes_from_the_epoch(records):
-    assert [r["posted_date"] for r in records] == [
-        "2025-10-06",
-        "2026-05-22",
-        "2026-10-07",
+    # Fixture card 0 has pubDate 2025-10-06 (386 days before _FIXTURE_NOW > 365) -> nulled.
+    assert [(r["posted_date"], r["posted_days_ago"]) for r in records] == [
+        (None, None),
+        ("2026-05-22", 158),
+        ("2026-10-07", 20),
     ]
-    assert all(
-        r["posted_days_ago"] is None or r["posted_days_ago"] >= 0 for r in records
-    )
-    assert any(r["posted_days_ago"] is not None for r in records)
+
+
+def test_posting_dates_old_pub_date_nulled_and_365_kept():
+    assert MAX_POSTED_AGE_DAYS == 365
+    now = datetime(2026, 12, 9, 2, 0, tzinfo=UTC)  # 2026-12-09T09:00+07:00
+    parser = IndeedParser(now=now)
+
+    def _card(pub_ms: int) -> dict:
+        return {"displayTitle": "Data Engineer", "jobkey": "abc123", "pubDate": pub_ms}
+
+    # 3760-day-old re-listed ad (2016-08-23) -> both date fields None.
+    old_ms = int(datetime(2016, 8, 23, 5, 0, tzinfo=UTC).timestamp() * 1000)
+    old_rec = parser._record(_card(old_ms))
+    assert old_rec is not None
+    assert old_rec["posted_date"] is None
+    assert old_rec["posted_days_ago"] is None
+
+    # Exact 365-day boundary -> kept.
+    kept_ms = int(datetime(2025, 12, 9, 5, 0, tzinfo=UTC).timestamp() * 1000)
+    kept_rec = parser._record(_card(kept_ms))
+    assert kept_rec is not None
+    assert kept_rec["posted_date"] == "2025-12-09"
+    assert kept_rec["posted_days_ago"] == 365
+
+    # 366 days -> nulled.
+    drop_ms = int(datetime(2025, 12, 8, 5, 0, tzinfo=UTC).timestamp() * 1000)
+    drop_rec = parser._record(_card(drop_ms))
+    assert drop_rec is not None
+    assert drop_rec["posted_date"] is None
+    assert drop_rec["posted_days_ago"] is None
 
 
 def test_posting_dates_19d20h_is_20_calendar_days():
