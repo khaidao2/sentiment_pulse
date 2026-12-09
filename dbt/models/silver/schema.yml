@@ -20,6 +20,32 @@ models:
           - not_null
       - name: posted_date
         description: "Calendar date the posting was published in Asia/Ho_Chi_Minh (Nullable(Date); falls back to crawled_at - posted_days_ago for older raw files). Nulled for Indeed postings more than 365 days before crawled_at because Indeed pubDate keeps the original publish date of re-listed ads."
+        data_tests:
+          - date_not_after_crawl:
+              name: silver_history_posted_date_not_in_future
+              description: "Error if posted_date is more than 1 day ahead of UTC crawled_at (+1 allows ICT calendar date)."
+              max_future_days: 1
+              config:
+                severity: error
+          - date_not_older_than_crawl:
+              name: silver_history_indeed_posted_date_within_365d
+              description: "Error if an Indeed posting has posted_date more than 365 days before crawled_at (cutoff must hold)."
+              max_age_days: 365
+              source: indeed
+              config:
+                severity: error
+          - date_not_older_than_crawl:
+              name: silver_history_posted_date_within_365d
+              description: "Warn if any source has posted_date more than 365 days before crawled_at."
+              max_age_days: 365
+              config:
+                severity: warn
+          - date_not_before:
+              name: silver_history_posted_date_not_before_2015
+              description: "Warn if posted_date is before 2015-01-01 (implausible historical date)."
+              min_date: "2015-01-01"
+              config:
+                severity: warn
 
   - name: silver_current
     description: "Latest crawl per job_id — current state for serving / reverse ETL."
@@ -34,6 +60,32 @@ models:
           - not_null
       - name: posted_date
         description: "Calendar date the posting was published in Asia/Ho_Chi_Minh (Nullable(Date); null for Indeed postings more than 365 days before crawled_at because Indeed pubDate keeps the original publish date of re-listed ads)."
+        data_tests:
+          - date_not_after_crawl:
+              name: silver_current_posted_date_not_in_future
+              description: "Error if posted_date is more than 1 day ahead of UTC crawled_at (+1 allows ICT calendar date)."
+              max_future_days: 1
+              config:
+                severity: error
+          - date_not_older_than_crawl:
+              name: silver_current_indeed_posted_date_within_365d
+              description: "Error if an Indeed posting has posted_date more than 365 days before crawled_at (cutoff must hold)."
+              max_age_days: 365
+              source: indeed
+              config:
+                severity: error
+          - date_not_older_than_crawl:
+              name: silver_current_posted_date_within_365d
+              description: "Warn if any source has posted_date more than 365 days before crawled_at."
+              max_age_days: 365
+              config:
+                severity: warn
+          - date_not_before:
+              name: silver_current_posted_date_not_before_2015
+              description: "Warn if posted_date is before 2015-01-01 (implausible historical date)."
+              min_date: "2015-01-01"
+              config:
+                severity: warn
 
   - name: silver_courses
     description: "Latest crawl per course id — the catalogue the skill matcher reads."

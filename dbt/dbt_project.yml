@@ -13,6 +13,7 @@ config-version: 2
 profile: "sentpul"
 
 model-paths: ["models"]
+test-paths: ["tests"]
 clean-targets: ["target", "dbt_packages"]
 
 models:
