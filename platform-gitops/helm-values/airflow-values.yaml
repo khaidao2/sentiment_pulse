@@ -284,6 +284,8 @@ dags:
     rev: HEAD
     depth: 1
     wait: 10
+    # Tolerate brief DNS/network outages on the fedora Wi-Fi node instead of restarting the sidecar (~5 min at 10s wait)
+    maxFailures: 30
     subPath: "dags"
     credentialsSecret: airflow-git-credentials
     resources:
