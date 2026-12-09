@@ -14,7 +14,6 @@ from airflow import DAG
 from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
 from kubernetes.client import models as k8s
 
-
 # PAUSED 2026-12-07. match_jobs_ai asks a paid model about 200 postings a
 # night, its edges count toward no official figure, and every try since
 # 2026-11-24 was killed at the one-hour timeout and rolled back. The task
