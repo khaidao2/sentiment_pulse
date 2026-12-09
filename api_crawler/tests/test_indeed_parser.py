@@ -21,7 +21,11 @@ from pathlib import Path
 
 import pytest
 
-from api_crawler.jobs.indeed.parser import MAX_POSTED_AGE_DAYS, IndeedParser
+from api_crawler.jobs.indeed.parser import (
+    DEFAULT_VND_PER_USD,
+    MAX_POSTED_AGE_DAYS,
+    IndeedParser,
+)
 from api_crawler.jobs.indeed.source import IndeedSource
 from sentpul.validator import load_avro_schema, validate_record
 
@@ -166,13 +170,26 @@ def test_posting_dates_rejects_invalid_pub_date(bad_pub_date):
 
 
 # ── salary ────────────────────────────────────────────────────────────────
-def test_a_real_monthly_range_is_kept_in_vnd(records):
+def _salary_card(extracted: dict | None, currency: str | None = "VND") -> dict:
+    card: dict = {"displayTitle": "Data Engineer", "jobkey": "sal123"}
+    if extracted is not None:
+        card["extractedSalary"] = extracted
+    if currency is not None:
+        card["salarySnippet"] = {"currency": currency}
+    return card
+
+
+def test_a_real_monthly_range_is_converted_to_usd(records):
     ranged = [r for r in records if r["salary_type"] == "RANGE"]
     assert len(ranged) == 1
     record = ranged[0]
-    assert record["currency"] == "VND"       # no FX rate is invented here
-    assert record["salary_min_usd"] == 17_000_000
-    assert record["salary_max_usd"] == 18_000_000
+    assert record["currency"] == "USD"
+    assert record["salary_min_usd"] == 680     # 17_000_000 / 25_000
+    assert record["salary_max_usd"] == 720     # 18_000_000 / 25_000
+
+
+def test_every_record_reports_usd_currency(records):
+    assert all(r["currency"] == "USD" for r in records)
 
 
 def test_an_implausible_monthly_figure_is_refused(records):
@@ -183,6 +200,7 @@ def test_an_implausible_monthly_figure_is_refused(records):
     assert records[0]["salary_type"] == "NEGOTIABLE"
     assert records[0]["salary_min_usd"] is None
     assert records[0]["salary_max_usd"] is None
+    assert records[0]["currency"] == "USD"
 
 
 def test_a_card_without_a_salary_is_negotiable(records):
@@ -190,8 +208,60 @@ def test_a_card_without_a_salary_is_negotiable(records):
         r["salary_type"] == "NEGOTIABLE"
         and r["salary_min_usd"] is None
         and r["salary_max_usd"] is None
+        and r["currency"] == "USD"
         for r in records
     )
+
+
+def test_vnd_salary_converts_to_exact_usd():
+    assert DEFAULT_VND_PER_USD == 25_000.0
+    parser = IndeedParser()
+    card = _salary_card({"min": 30_000_000, "max": 50_000_000, "type": "MONTHLY"})
+    assert parser._salary(card) == ("RANGE", 1200, 2000, "USD")
+
+    fixed = _salary_card({"min": 30_000_000, "max": 30_000_000, "type": "MONTHLY"})
+    assert parser._salary(fixed) == ("FIXED", 1200, 1200, "USD")
+
+    from_card = _salary_card({"min": 30_000_000, "type": "MONTHLY"})
+    assert parser._salary(from_card) == ("FROM", 1200, None, "USD")
+
+    up_to = _salary_card({"max": 30_000_000, "type": "MONTHLY"})
+    assert parser._salary(up_to) == ("UP_TO", None, 1200, "USD")
+
+
+def test_vnd_plausibility_floor_runs_before_usd_conversion():
+    # Below 2,000,000 VND/month is dropped even when a lower FX rate would
+    # otherwise push the converted USD above the 80 USD floor (1_999_999/20_000=100).
+    below = _salary_card({"min": 1_999_999, "max": 1_999_999, "type": "MONTHLY"})
+    assert IndeedParser(vnd_per_usd=20_000)._salary(below) == ("NEGOTIABLE", None, None, "USD")
+
+    at_floor = _salary_card({"min": 2_000_000, "max": 2_000_000, "type": "MONTHLY"})
+    assert IndeedParser()._salary(at_floor) == ("FIXED", 80, 80, "USD")
+
+
+def test_usd_salary_passes_through_unconverted():
+    parser = IndeedParser(vnd_per_usd=25_000)
+    usd = _salary_card({"min": 1500, "max": 2500, "type": "MONTHLY"}, currency="USD")
+    assert parser._salary(usd) == ("RANGE", 1500, 2500, "USD")
+
+    lower = _salary_card({"min": 1200, "max": 1200, "type": "MONTHLY"}, currency="usd")
+    assert parser._salary(lower) == ("FIXED", 1200, 1200, "USD")
+
+    # USD floor still applies.
+    too_low = _salary_card({"min": 79, "max": 79, "type": "MONTHLY"}, currency="USD")
+    assert parser._salary(too_low) == ("NEGOTIABLE", None, None, "USD")
+
+
+def test_salary_conversion_uses_injected_rate():
+    html = (_FIXTURES / "indeed_search.html").read_text(encoding="utf-8")
+    recs = list(IndeedParser(vnd_per_usd=20_000, now=_FIXTURE_NOW).parse(html))
+    ranged = [r for r in recs if r["salary_type"] == "RANGE"][0]
+    assert ranged["salary_min_usd"] == 850     # 17_000_000 / 20_000
+    assert ranged["salary_max_usd"] == 900     # 18_000_000 / 20_000
+    assert ranged["currency"] == "USD"
+
+    card = _salary_card({"min": 30_000_000, "type": "MONTHLY"})
+    assert IndeedParser(vnd_per_usd=20_000)._salary(card) == ("FROM", 1500, None, "USD")
 
 
 def test_a_page_with_no_cards_yields_nothing():

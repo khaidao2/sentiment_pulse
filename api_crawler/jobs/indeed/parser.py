@@ -17,12 +17,12 @@ will yield far fewer skills than an itviec one; that is the ceiling of what
 this source permits, not a parser to improve later.
 
 SALARY. Indeed publishes `extractedSalary` {min, max, type} plus the displayed
-text, in VND for Vietnamese postings. `currency` here names the unit of the
-`salary_*_usd` numbers, the same convention careerviet's parser documents, so
-VND amounts are carried natively with currency="VND" and no FX rate is
-invented. The numbers are normalised to MONTHLY, because that is what the
-schema's salary fields mean -- and a figure that comes out implausibly low
-after that conversion is dropped rather than published; see _salary.
+text, usually in VND for Vietnamese postings. The numbers are normalised to
+MONTHLY first, and a figure below the plausibility floor is dropped rather than
+published; see _salary. VND amounts are then converted to whole USD at
+`vnd_per_usd` (contract-fed via config.VND_PER_USD, matching topcv and
+careerviet), USD amounts are kept unconverted, and `currency` is always "USD"
+so `salary_*_usd` carries one unit across every source.
 
 The output dict must match data-contracts/schemas/raw/indeed.avsc and uses the
 same field names as the itviec and careerviet records, so the bronze/silver
@@ -69,9 +69,18 @@ MAX_POSTED_AGE_DAYS = 365
 
 _ELLIPSIS = re.compile(r"[…]|\.\.\.\s*$")
 
+# Default VND per 1 USD. Overridden from the contract (crawler.vnd_per_usd).
+DEFAULT_VND_PER_USD = 25_000.0
+
 
 class IndeedParser(IParser):
-    def __init__(self, *, now: datetime | None = None) -> None:
+    def __init__(
+        self,
+        vnd_per_usd: float = DEFAULT_VND_PER_USD,
+        *,
+        now: datetime | None = None,
+    ) -> None:
+        self._vnd_per_usd = vnd_per_usd
         self._now = now
 
     def parse(self, raw: str) -> Iterable[dict]:
@@ -229,32 +238,48 @@ class IndeedParser(IParser):
 
     # ── salary ─────────────────────────────────────────────────────────────
     def _salary(self, card: dict) -> tuple[str, int | None, int | None, str]:
-        """(salary_type, min, max, currency) -- monthly, in the stated currency."""
+        """(salary_type, min_usd, max_usd, currency) -- monthly, normalised to USD."""
         extracted = card.get("extractedSalary")
         snippet = card.get("salarySnippet") or {}
-        currency = str(snippet.get("currency") or "VND").upper()
+        source_currency = str(snippet.get("currency") or "VND").upper()
         if not isinstance(extracted, dict):
-            return "NEGOTIABLE", None, None, currency
+            return "NEGOTIABLE", None, None, "USD"
 
         per_month = self._to_monthly(extracted.get("type"))
         if per_month is None:
-            return "NEGOTIABLE", None, None, currency
+            return "NEGOTIABLE", None, None, "USD"
 
         low = self._amount(extracted.get("min"), per_month)
         high = self._amount(extracted.get("max"), per_month)
-        floor = _MIN_PLAUSIBLE_USD_MONTH if currency == "USD" else _MIN_PLAUSIBLE_VND_MONTH
+        floor = (
+            _MIN_PLAUSIBLE_USD_MONTH
+            if source_currency == "USD"
+            else _MIN_PLAUSIBLE_VND_MONTH
+        )
         if low is not None and low < floor:
             low = None
         if high is not None and high < floor:
             high = None
 
+        rate = 1.0 if source_currency == "USD" else self._vnd_per_usd
+        low = self._usd(low, rate)
+        high = self._usd(high, rate)
+
         if low is not None and high is not None:
-            return ("RANGE" if high > low else "FIXED"), low, high, currency
+            return ("RANGE" if high > low else "FIXED"), low, high, "USD"
         if low is not None:
-            return "FROM", low, None, currency
+            return "FROM", low, None, "USD"
         if high is not None:
-            return "UP_TO", None, high, currency
-        return "NEGOTIABLE", None, None, currency
+            return "UP_TO", None, high, "USD"
+        return "NEGOTIABLE", None, None, "USD"
+
+    def _usd(self, amount: object, rate: float) -> int | None:
+        """Convert a native-currency amount to whole USD; None if unusable."""
+        try:
+            v = float(amount)
+        except (TypeError, ValueError):
+            return None
+        return round(v / rate) if v > 0 else None
 
     def _to_monthly(self, period: object) -> float | None:
         """Factor that turns Indeed's period into a monthly figure."""

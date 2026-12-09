@@ -58,6 +58,24 @@ models:
       - name: crawled_at
         data_tests:
           - not_null
+      - name: currency
+        description: "Currency of salary_*_usd. Always 'USD' after silver_history normalises legacy VND rows."
+        data_tests:
+          - currency_equals:
+              name: silver_current_currency_is_usd
+              description: "Error if any silver_current row carries a non-USD currency."
+              expected: "USD"
+              config:
+                severity: error
+      - name: salary_max_usd
+        description: "Maximum monthly salary in USD (Nullable(Int32))."
+        data_tests:
+          - salary_not_above:
+              name: silver_current_salary_max_usd_plausible
+              description: "Warn if salary_max_usd exceeds 20,000 USD/month (catches unconverted VND or outlier scrapes)."
+              max_usd: 20000
+              config:
+                severity: warn
       - name: posted_date
         description: "Calendar date the posting was published in Asia/Ho_Chi_Minh (Nullable(Date); null for Indeed postings more than 365 days before crawled_at because Indeed pubDate keeps the original publish date of re-listed ads)."
         data_tests:

@@ -72,5 +72,6 @@ with DAG(
             k8s.V1EnvVar(name="DELAY", value="15.0"),
             k8s.V1EnvVar(name="BACKOFF", value="60.0"),
             k8s.V1EnvVar(name="ATTEMPTS", value="3"),
+            k8s.V1EnvVar(name="VND_PER_USD", value="25000"),
         ],
     )

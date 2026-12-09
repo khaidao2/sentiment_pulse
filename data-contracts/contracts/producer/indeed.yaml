@@ -41,6 +41,9 @@ crawler:
                          # page per query the whole crawl is still ~2 minutes
   backoff: 60.0          # first wait after a refusal; the retry waits twice it
   attempts: 3            # per page, so a block costs minutes, not the query
+  vnd_per_usd: 25000     # Indeed quotes salaries in VND; the parser converts to
+                         # the contract's USD salary fields at this rate. Bump it
+                         # when the rate moves — no code change needed.
 
 airflow:
   schedule: "30 2 * * *"   # after itviec (02:00), before the transform window

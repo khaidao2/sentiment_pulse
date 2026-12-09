@@ -8,6 +8,7 @@ import pytest
 from bs4 import BeautifulSoup
 
 from api_crawler.jobs.careerviet.parser import _INT32_MAX, CareerVietParser
+from api_crawler.jobs.indeed.parser import IndeedParser
 from api_crawler.jobs.topcv.parser import TopcvParser
 from api_crawler.shared.pipeline.crawl_service import CrawlService
 from api_crawler.shared.ports.parser import IParser
@@ -16,6 +17,8 @@ from api_crawler.shared.ports.source import ISource
 
 _PARSERS = [TopcvParser(), CareerVietParser()]
 _IDS = ["topcv", "careerviet"]
+_USD_PARSERS = [TopcvParser(), CareerVietParser(), IndeedParser()]
+_USD_IDS = ["topcv", "careerviet", "indeed"]
 
 
 # ── CrawlService ───────────────────────────────────────────────────────────
@@ -45,11 +48,12 @@ def test_crawl_service_counts_every_record_across_pages():
 
 
 # ── _usd: strictly positive amounts only, divided by the rate ──────────────
-@pytest.mark.parametrize("p", _PARSERS, ids=_IDS)
+@pytest.mark.parametrize("p", _USD_PARSERS, ids=_USD_IDS)
 def test_usd_conversion_boundaries(p):
     assert p._usd(0, 1.0) is None        # `v >= 0`
     assert p._usd(-5, 1.0) is None       # `... or True`
     assert p._usd(1, 1.0) == 1           # `v > 1`
+    assert p._usd(30_000_000, 25_000.0) == 1200
     assert p._usd(50_000_000, 25_000.0) == 2000
     assert p._usd("abc", 1.0) is None
     assert p._usd(None, 1.0) is None
@@ -238,3 +242,94 @@ def test_careerviet_salary_falls_back_to_detail_row():
     assert p._salary(soup, {}) == ("RANGE", 1000, 2000, "USD")
     usd = _detail_html("1,000 - 2,000 USD")
     assert p._salary(usd, {}) == ("RANGE", 1000, 2000, "USD")
+
+
+# ── Indeed._salary: VND conversion, floor, USD passthrough, custom rate ────
+def _indeed_card(currency=None, **extracted):
+    card = {"extractedSalary": extracted}
+    if currency is not None:
+        card["salarySnippet"] = {"currency": currency}
+    return card
+
+
+def test_indeed_salary_conversion_and_branches():
+    p = IndeedParser(vnd_per_usd=25_000.0)
+    assert p._salary(_indeed_card("VND", min=30_000_000, max=50_000_000, type="MONTHLY")) == (
+        "RANGE",
+        1200,
+        2000,
+        "USD",
+    )
+    # Missing currency defaults to VND and must convert, never pass through raw.
+    assert p._salary(_indeed_card(None, min=30_000_000, max=30_000_000, type="MONTHLY")) == (
+        "FIXED",
+        1200,
+        1200,
+        "USD",
+    )
+    assert p._salary(_indeed_card("USD", min=1000, max=2000, type="MONTHLY")) == (
+        "RANGE",
+        1000,
+        2000,
+        "USD",
+    )
+    assert p._salary(_indeed_card("usd", min=1500, type="MONTHLY")) == (
+        "FROM",
+        1500,
+        None,
+        "USD",
+    )
+    assert p._salary(_indeed_card("VND", max=30_000_000, type="MONTHLY")) == (
+        "UP_TO",
+        None,
+        1200,
+        "USD",
+    )
+    # VND floor boundary: 1,999,999 dropped, 2,000,000 kept -> 80 USD.
+    assert p._salary(_indeed_card("VND", min=1_999_999, max=1_999_999, type="MONTHLY")) == (
+        "NEGOTIABLE",
+        None,
+        None,
+        "USD",
+    )
+    assert p._salary(_indeed_card("VND", min=2_000_000, max=2_000_000, type="MONTHLY")) == (
+        "FIXED",
+        80,
+        80,
+        "USD",
+    )
+    # USD floor boundary: 79 dropped, 80 kept.
+    assert p._salary(_indeed_card("USD", min=79, max=79, type="MONTHLY")) == (
+        "NEGOTIABLE",
+        None,
+        None,
+        "USD",
+    )
+    assert p._salary(_indeed_card("USD", min=80, max=80, type="MONTHLY")) == (
+        "FIXED",
+        80,
+        80,
+        "USD",
+    )
+    # Non-default rate applies to VND only; USD stays unconverted.
+    p20 = IndeedParser(vnd_per_usd=20_000.0)
+    assert p20._salary(_indeed_card("VND", min=30_000_000, type="MONTHLY")) == (
+        "FROM",
+        1500,
+        None,
+        "USD",
+    )
+    assert p20._salary(_indeed_card("USD", min=1500, type="MONTHLY")) == (
+        "FROM",
+        1500,
+        None,
+        "USD",
+    )
+    # Missing extractedSalary / bad period always reports USD.
+    assert p._salary({}) == ("NEGOTIABLE", None, None, "USD")
+    assert p._salary(_indeed_card("VND", min=30_000_000, type="UNKNOWN")) == (
+        "NEGOTIABLE",
+        None,
+        None,
+        "USD",
+    )

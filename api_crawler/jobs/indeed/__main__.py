@@ -39,7 +39,7 @@ def main() -> None:
         backoff=config.BACKOFF,
         attempts=config.ATTEMPTS,
     )
-    parser = IndeedParser()
+    parser = IndeedParser(vnd_per_usd=config.VND_PER_USD)
     publisher = AvroKafkaProducer(
         topic=config.KAFKA_TOPIC,
         schema_path=config.SCHEMA_PATH,

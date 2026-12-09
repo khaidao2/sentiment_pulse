@@ -47,7 +47,7 @@
         "int"
       ],
       "default": null,
-      "doc": "Minimum MONTHLY salary in the unit named by `currency`. Indeed publishes a period (YEARLY/MONTHLY/WEEKLY/DAILY/HOURLY) which the parser converts to monthly; a result below a plausibility floor is dropped to null and the posting becomes NEGOTIABLE, because Indeed's extractor mislabels periods."
+      "doc": "Minimum monthly salary in USD. Indeed publishes a period (YEARLY/MONTHLY/WEEKLY/DAILY/HOURLY) in VND; the parser normalises to monthly, drops implausible figures below the floor, and converts VND to USD at crawler.vnd_per_usd."
     },
     {
       "name": "salary_max_usd",
@@ -56,13 +56,13 @@
         "int"
       ],
       "default": null,
-      "doc": "Maximum MONTHLY salary in the unit named by `currency`. Same conversion and floor as salary_min_usd."
+      "doc": "Maximum monthly salary in USD. Same monthly normalisation, floor, and crawler.vnd_per_usd conversion as salary_min_usd."
     },
     {
       "name": "currency",
       "type": "string",
       "default": "USD",
-      "doc": "The unit the salary_*_usd numbers are in. 'VND' for Vietnamese postings; no FX rate is invented here."
+      "doc": "Currency of the salary range. Always 'USD' — VND amounts are converted on ingest so sources stay comparable downstream."
     },
     {
       "name": "location",

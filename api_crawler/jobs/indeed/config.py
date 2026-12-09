@@ -42,6 +42,10 @@ DELAY = float(os.environ.get("DELAY", "15.0"))
 #: attempts per page, so a transient block costs three minutes, not a query.
 BACKOFF = float(os.environ.get("BACKOFF", "60.0"))
 ATTEMPTS = int(os.environ.get("ATTEMPTS", "3"))
+# Indeed quotes salaries in VND; the contract's salary fields are USD, so the
+# parser converts at this rate. Contract-fed so it can be refreshed without a
+# code change.
+VND_PER_USD = float(os.environ.get("VND_PER_USD", "25000"))
 
 # ── from the contract's `kafka:` block ───────────────────────────────────
 KAFKA_TOPIC = os.environ.get("KAFKA_TOPIC", "sentiment-pulse.indeed")
