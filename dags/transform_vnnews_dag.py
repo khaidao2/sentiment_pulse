@@ -2,8 +2,11 @@
 #
 # Scheduled 15 minutes after each crawl_vnnews run (*/30 0-15,23 * * * UTC =
 # 06:00-22:59 Asia/Ho_Chi_Minh) so the vnnews_sink has flushed fresh Parquet
-# batches to MinIO. Runs `dbt build --select bronze_vnnews silver_news_articles`
-# so only the news models and their data tests execute on this cadence.
+# batches to MinIO. Runs `dbt build --select bronze_vnnews+`: the news bronze view
+# and EVERY model downstream of it (silver_news_articles, silver_news_clusters, ...)
+# with their data tests. A graph selector, not a list: the explicit list missed
+# silver_news_clusters when it was added, so its relationship tests (selected via
+# silver_news_articles) ran against a table that was never built.
 from datetime import datetime, timedelta
 
 from airflow import DAG
@@ -20,7 +23,7 @@ default_args = {
 with DAG(
     dag_id="transform_vnnews",
     default_args=default_args,
-    description="dbt build: bronze_vnnews -> silver_news_articles",
+    description="dbt build: bronze_vnnews and everything downstream",
     schedule="15,45 0-15,23 * * *",  # 15m after crawl_vnnews (*/30 0-15,23 * * * UTC)
     start_date=datetime(2026, 1, 1),
     catchup=False,
@@ -33,7 +36,7 @@ with DAG(
         image="ghcr.io/khaidao2/sentiment-pulse-dbt:latest",
         image_pull_policy="Always",
         cmds=["dbt"],
-        arguments=["build", "--select", "bronze_vnnews", "silver_news_articles"],
+        arguments=["build", "--select", "bronze_vnnews+"],
         in_cluster=True,
         get_logs=True,
         on_finish_action="delete_pod",
