@@ -36,13 +36,12 @@ def test_image_ships_every_module():
     assert modules <= set(copy.split()[1:-1]), "add new modules to the Dockerfile COPY line"
 
 
-def test_dag_and_ollama_serve_the_same_model():
-    """The DAG asks for MODEL; Ollama pulls MODEL. A mismatch is a 404 every run."""
-    import re
 
-    repo = PKG.parent
-    dag = (repo / "dags" / "news_entity_sentiment_dag.py").read_text(encoding="utf-8")
-    ollama = (repo / "platform-gitops" / "manifests" / "ollama.yaml").read_text(encoding="utf-8")
-    [dag_model] = re.findall(r'^MODEL = "([^"]+)"', dag, re.MULTILINE)
-    [pulled] = re.findall(r'name: MODEL, value: "([^"]+)"', ollama)
-    assert dag_model == pulled
+def test_dag_reads_the_model_from_the_gateway_secret():
+    """Endpoint, key and model all come from ai-gateway-credentials, which
+    test_dag_secrets pins as sealed into the airflow namespace."""
+    dag = (PKG.parent / "dags" / "news_entity_sentiment_dag.py").read_text(encoding="utf-8")
+    for env in ("LLM_ENDPOINT", "LLM_API_KEY", "LLM_MODEL"):
+        assert f'name="{env}"' in dag
+    assert dag.count('name="ai-gateway-credentials"') == 3
+    assert "ollama" not in dag.lower()
