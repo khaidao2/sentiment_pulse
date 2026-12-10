@@ -13,6 +13,7 @@ import logging
 
 from api_crawler.shared.adapters.avro_arrow import avro_to_arrow_schema
 from api_crawler.shared.adapters.avro_kafka_consumer import AvroKafkaConsumer
+from api_crawler.shared.adapters.kafka_dead_letter import KafkaDeadLetter
 from api_crawler.shared.adapters.minio_sink import MinioSink
 from api_crawler.shared.config import KAFKA_BOOTSTRAP_SERVERS, SCHEMA_REGISTRY_URL
 from api_crawler.shared.pipeline.sink_service import SinkService
@@ -33,6 +34,11 @@ def main() -> None:
         bootstrap_servers=KAFKA_BOOTSTRAP_SERVERS,
         registry_url=SCHEMA_REGISTRY_URL,
     )
+    dead_letter = (
+        KafkaDeadLetter(config.DLT_TOPIC, KAFKA_BOOTSTRAP_SERVERS, source_topic=config.KAFKA_TOPIC)
+        if config.DLT_TOPIC
+        else None
+    )
     sink = MinioSink(
         endpoint=config.MINIO_ENDPOINT,
         access_key=config.MINIO_ACCESS_KEY,
@@ -42,6 +48,7 @@ def main() -> None:
         max_records=config.BATCH_MAX_RECORDS,
         max_seconds=config.BATCH_MAX_SECONDS,
         schema=arrow_schema,
+        dead_letter=dead_letter,
     )
     SinkService(subscriber, sink).run()
 

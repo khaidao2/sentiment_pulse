@@ -44,3 +44,20 @@ def test_sink_loads_its_contract_schema(contract):
         f"{contract.name}: sink would write Parquet with {in_repo.name}, "
         f"but the topic carries {Path(contract.schema_file).name}; set workload.env.schema_path"
     )
+
+
+def test_every_sink_dead_letter_topic_is_reconciled():
+    """The sink derives DLT_TOPIC as `<topic>.dlt`; sent-gen must create that topic.
+
+    Two places spell the suffix (api_crawler/sink/config.py and sentpul.config),
+    so this pins them together and checks the rendered reconcile set.
+    """
+    from sentpul import config as gen_config
+
+    assert f"{sink_config.KAFKA_TOPIC}{gen_config.DLT_SUFFIX}" == sink_config.DLT_TOPIC
+    rendered = (
+        _ROOT / "platform-gitops" / "manifests" / "kafka-topic-reconcile-topics.yaml"
+    ).read_text()
+    for param in _sink_contracts():
+        contract = param.values[0]
+        assert f"{contract.kafka['topic']}{gen_config.DLT_SUFFIX}:" in rendered, contract.name

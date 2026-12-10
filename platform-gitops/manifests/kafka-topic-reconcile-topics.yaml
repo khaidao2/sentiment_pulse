@@ -22,8 +22,14 @@ data:
   # name:partitions:replicationFactor, one per line.
   topics: |
     sentiment-pulse.careerviet:1:1
+    sentiment-pulse.careerviet.dlt:1:1
     sentiment-pulse.courses:1:1
+    sentiment-pulse.courses.dlt:1:1
     sentiment-pulse.indeed:1:1
+    sentiment-pulse.indeed.dlt:1:1
     sentiment-pulse.itviec:1:1
+    sentiment-pulse.itviec.dlt:1:1
     sentiment-pulse.topcv:1:1
+    sentiment-pulse.topcv.dlt:1:1
     sentiment-pulse.vnnews:1:1
+    sentiment-pulse.vnnews.dlt:1:1

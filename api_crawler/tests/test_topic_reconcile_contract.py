@@ -89,8 +89,13 @@ def declared(topics_doc) -> dict[str, tuple[int, int]]:
 
 @pytest.fixture(scope="module")
 def contract_topics() -> set[str]:
-    """Every kafka.topic across the contracts (default.yaml is skipped)."""
-    topics = {c.kafka["topic"] for c in iter_contracts(_CONTRACTS)}
+    """Every topic the contracts imply: each kafka.topic plus each MinIO sink's
+    `.dlt` dead-letter topic (default.yaml is skipped)."""
+    import sys
+    sys.path.insert(0, str(_ROOT / "data-contracts" / "src"))
+    from sentpul.cli import desired_topics
+
+    topics = {t["name"] for t in desired_topics(list(iter_contracts(_CONTRACTS)))}
     assert topics, "no contracts found -- fixture is not exercising anything"
     return topics
 
@@ -121,19 +126,11 @@ def test_the_generated_file_is_what_the_generator_produces(topics_doc):
     sys.path.insert(0, str(_ROOT / "data-contracts" / "src"))
 
     from sentpul import config
-
-    seen = {}
-    for c in iter_contracts(_CONTRACTS):
-        seen.setdefault(c.kafka["topic"], {
-            "name": c.kafka["topic"],
-            "partitions": c.kafka.get("partitions", config.TOPIC_PARTITIONS_DEFAULT),
-            "replication_factor": c.kafka.get(
-                "replication_factor", config.TOPIC_REPLICATION_FACTOR_DEFAULT),
-        })
+    from sentpul.cli import desired_topics
     from sentpul.renderer import render_template
     expected = render_template("kafka_topics_configmap.yaml.jinja",
                                namespace=config.TOPICS_NAMESPACE,
-                               topics=[seen[k] for k in sorted(seen)])
+                               topics=desired_topics(list(iter_contracts(_CONTRACTS))))
     assert _TOPICS.read_text(encoding="utf-8") == expected, (
         "kafka-topic-reconcile-topics.yaml differs from `sent-gen render` output")
 

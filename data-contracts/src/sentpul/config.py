@@ -36,6 +36,8 @@ TOPICS_NAMESPACE = "kafka"
 # while replicaCount is 1.
 TOPIC_PARTITIONS_DEFAULT = 1
 TOPIC_REPLICATION_FACTOR_DEFAULT = 1
+# Dead-letter topic suffix for MinIO sinks; must match api_crawler/sink/config.py.
+DLT_SUFFIX = ".dlt"
 
 # NOTE: the Jinja templates dir is intentionally NOT here — renderer.py owns it
 # (it resolves templates relative to its own file, which is the correct root).
