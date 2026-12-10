@@ -62,3 +62,29 @@ models:
         data_tests:
           - accepted_values:
               values: ["LEARNING_PATH", "MODULE", "COURSE", "UNKNOWN"]
+
+  - name: bronze_vnnews
+    description: "Raw Vietnamese financial news articles read in place from MinIO Parquet via s3(). Keeps duplicates across 30-min crawls and cross-source syndication."
+    columns:
+      - name: source
+        description: "Publisher slug."
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: ["cafef", "vietstock", "vneconomy"]
+      - name: article_id
+        description: "SHA-256 hex digest of canonical_url."
+        data_tests:
+          - not_null
+      - name: content_hash
+        description: "SHA-256 hex digest of normalized title + body_text."
+        data_tests:
+          - not_null
+      - name: title
+        description: "Article headline."
+        data_tests:
+          - not_null
+      - name: crawled_at
+        description: "ISO-8601 +07:00 timestamp when the article was crawled."
+        data_tests:
+          - not_null

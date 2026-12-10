@@ -123,3 +123,60 @@ models:
         data_tests:
           - accepted_values:
               values: ["LEARNING_PATH", "MODULE", "COURSE", "UNKNOWN"]
+
+  - name: silver_news_articles
+    description: "Deduplicated Vietnamese financial news articles — one row per content_hash, keeping earliest first_seen_at, all observed URLs/sources as arrays, and a 64-bit word-shingle SimHash for near-duplicate detection."
+    columns:
+      - name: content_hash
+        description: "SHA-256 hex digest of normalized title + body_text (NFC, lowercased, collapsed whitespace). Unique in this layer by construction."
+        data_tests:
+          - not_null
+          - unique
+      - name: article_id
+        description: "SHA-256 hex digest of canonical_url from the earliest observation."
+        data_tests:
+          - not_null
+      - name: primary_source
+        description: "Publisher slug that first published/was first seen for this content_hash."
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: ["cafef", "vietstock", "vneconomy"]
+      - name: canonical_url
+        description: "Canonical URL from the earliest observation."
+        data_tests:
+          - not_null
+      - name: urls
+        description: "Sorted unique array of all canonical URLs where this content_hash appeared."
+      - name: sources
+        description: "Sorted unique array of all publisher slugs where this content_hash appeared."
+      - name: title
+        description: "Article headline from the earliest observation."
+        data_tests:
+          - not_null
+      - name: summary
+        description: "Lead / sapo summary text, nullable."
+      - name: body_text
+        description: "Cleaned plain-text article body, nullable."
+      - name: author
+        description: "Byline / author string, nullable."
+      - name: category
+        description: "Publisher section / category label, nullable."
+      - name: published_at
+        description: "ISO-8601 publication timestamp (+07:00, Asia/Ho_Chi_Minh), nullable. Verified to parse in ClickHouse."
+        data_tests:
+          - timestamp_parses
+      - name: first_seen_at
+        description: "Earliest ISO-8601 +07:00 timestamp when any crawl observed this content_hash."
+        data_tests:
+          - not_null
+      - name: last_crawled_at
+        description: "Latest ISO-8601 +07:00 crawl timestamp for this content_hash."
+        data_tests:
+          - not_null
+      - name: raw_html_sha256
+        description: "SHA-256 hex digest of raw article HTML from the earliest observation, nullable."
+      - name: simhash64
+        description: "64-bit wordShingleSimHashUTF8 over title + body_text for downstream near-duplicate clustering."
+        data_tests:
+          - not_null

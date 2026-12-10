@@ -1,0 +1,84 @@
+{
+  "type": "record",
+  "name": "VnNewsArticle",
+  "namespace": "com.sentpul.vnnews",
+  "doc": "Schema describing a Vietnamese financial news article ingested from CafeF, Vietstock, or VnEconomy.",
+  "fields": [
+    {
+      "name": "source",
+      "type": "string",
+      "doc": "Origin publisher slug: one of 'cafef', 'vietstock', or 'vneconomy'."
+    },
+    {
+      "name": "article_id",
+      "type": "string",
+      "doc": "SHA-256 hex digest of canonical_url. Stable natural key for a publisher's article URL."
+    },
+    {
+      "name": "url",
+      "type": "string",
+      "doc": "Article URL discovered from the RSS feed."
+    },
+    {
+      "name": "canonical_url",
+      "type": "string",
+      "doc": "Canonical URL resolved from <link rel=\"canonical\"> or og:url (falling back to url)."
+    },
+    {
+      "name": "title",
+      "type": "string",
+      "doc": "Headline of the article."
+    },
+    {
+      "name": "summary",
+      "type": ["null", "string"],
+      "default": null,
+      "doc": "Short lead / sapo summary of the article. Null if absent."
+    },
+    {
+      "name": "body_text",
+      "type": ["null", "string"],
+      "default": null,
+      "doc": "Cleaned plain-text body of the article with boilerplate stripped. Null if extraction yields no text."
+    },
+    {
+      "name": "author",
+      "type": ["null", "string"],
+      "default": null,
+      "doc": "Byline / author string when published on the page. Null if absent."
+    },
+    {
+      "name": "category",
+      "type": ["null", "string"],
+      "default": null,
+      "doc": "Publisher section / category label (e.g. 'Thị trường chứng khoán'). Null if absent."
+    },
+    {
+      "name": "published_at",
+      "type": ["null", "string"],
+      "default": null,
+      "doc": "Article publication timestamp formatted as ISO-8601 with +07:00 offset (Asia/Ho_Chi_Minh). Null if unparseable or missing."
+    },
+    {
+      "name": "first_seen_at",
+      "type": "string",
+      "doc": "ISO-8601 timestamp with +07:00 offset (Asia/Ho_Chi_Minh) when this crawl first observed the article."
+    },
+    {
+      "name": "crawled_at",
+      "type": "string",
+      "doc": "ISO-8601 timestamp with +07:00 offset (Asia/Ho_Chi_Minh) when this article page was fetched and parsed."
+    },
+    {
+      "name": "content_hash",
+      "type": "string",
+      "doc": "SHA-256 hex digest of normalized title + body_text (Unicode NFC, lowercased, whitespace collapsed) for cross-source syndication dedup."
+    },
+    {
+      "name": "raw_html_sha256",
+      "type": ["null", "string"],
+      "default": null,
+      "doc": "SHA-256 hex digest of the fetched raw article HTML bytes. Null if unavailable."
+    }
+  ]
+}

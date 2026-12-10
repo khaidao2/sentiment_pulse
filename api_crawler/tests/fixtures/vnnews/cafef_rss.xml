@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Thị trường chứng khoán - CafeF</title>
+    <item>
+      <title>VN-Index tăng mạnh nhờ nhóm cổ phiếu ngân hàng</title>
+      <link>https://cafef.vn/vn-index-tang-manh-nho-nhom-co-phieu-ngan-hang-188261210104804585.chn</link>
+      <description><![CDATA[<a href="https://cafef.vn/vn-index.chn"><img src="https://cafefcdn.com/img.jpg"/></a>Thanh khoản sàn HOSE vượt mốc 25.000 tỷ đồng trong phiên sáng.]]></description>
+      <pubDate>Thu, 10 Dec 26 10:48:00 +0700</pubDate>
+      <guid>https://cafef.vn/vn-index-tang-manh-nho-nhom-co-phieu-ngan-hang-188261210104804585.chn</guid>
+    </item>
+    <item>
+      <title>Bài viết cũ hơn 48 giờ</title>
+      <link>https://cafef.vn/bai-viet-cu-188261201080000001.chn</link>
+      <description>Nội dung cũ cần bỏ qua theo LOOKBACK_HOURS.</description>
+      <pubDate>Tue, 01 Dec 26 08:00:00 +0700</pubDate>
+      <guid>https://cafef.vn/bai-viet-cu-188261201080000001.chn</guid>
+    </item>
+  </channel>
+</rss>
