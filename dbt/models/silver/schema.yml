@@ -180,3 +180,30 @@ models:
         description: "64-bit wordShingleSimHashUTF8 over title + body_text for downstream near-duplicate clustering."
         data_tests:
           - not_null
+
+  - name: silver_news_clusters
+    description: "Near-duplicate clusters over silver_news_articles: one row per content_hash naming its cluster. Same story = same canonical_url (edited in place) or simhash64 Hamming <= 3 confirmed by 4-gram body distance <= 0.15, both bodies >= 200 chars, within 48h. Duplicate rate = 1 - uniqExact(cluster_id) / count()."
+    columns:
+      - name: content_hash
+        description: "The article (silver_news_articles.content_hash)."
+        data_tests:
+          - not_null
+          - unique
+          - relationships:
+              to: ref('silver_news_articles')
+              field: content_hash
+      - name: cluster_id
+        description: "content_hash of the earliest article this one matches (itself if none). One hop, not transitive closure."
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('silver_news_articles')
+              field: content_hash
+      - name: match_kind
+        description: "How the article joined its cluster head: self, url (edited in place) or simhash (body-confirmed near copy)."
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: ["self", "url", "simhash"]
+      - name: near_duplicates
+        description: "Number of other articles this one matched within 48h."
