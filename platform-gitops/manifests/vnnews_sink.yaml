@@ -18,7 +18,7 @@ spec:
     spec:
       containers:
         - name: vnnews-sink
-          image: ghcr.io/khaidao2/sentiment-pulse-crawler:sha-0de96f0
+          image: ghcr.io/khaidao2/sentiment-pulse-crawler:sha-63737b8
           imagePullPolicy: Always
           command: ["python", "-m", "api_crawler.sink"]
           env:
