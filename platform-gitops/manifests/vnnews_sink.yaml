@@ -32,6 +32,8 @@ spec:
               value: "sentiment-pulse-raw"
             - name: SINK_PREFIX
               value: "vnnews"
+            - name: SCHEMA_PATH
+              value: "/app/data-contracts/schemas/raw/vnnews.avsc"
             - name: BATCH_MAX_RECORDS
               value: "500"
             - name: BATCH_MAX_SECONDS

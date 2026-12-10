@@ -29,6 +29,9 @@ workload:
     minio_endpoint: http://minio.database.svc.cluster.local:9000
     minio_raw_bucket: sentiment-pulse-raw
     sink_prefix: vnnews
+    # The sink defaults SCHEMA_PATH to itviec.avsc. News records written against
+    # the job schema fail every flush (non-nullable company_name), so override it.
+    schema_path: /app/data-contracts/schemas/raw/vnnews.avsc
     batch_max_records: 500
     batch_max_seconds: 60
   resources:
