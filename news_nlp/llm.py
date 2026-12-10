@@ -1,8 +1,8 @@
-"""OpenAI-compatible chat client: local Ollama (Qwen) today, any gateway tomorrow.
+"""OpenAI-compatible chat client (the lab AI gateway today; Ollama or vLLM work too).
 
-Ollama serves /v1/chat/completions with the OpenAI request shape, so moving to
-a hosted model is an LLM_ENDPOINT/LLM_MODEL change, not a code change. The
-model is recorded in model_version on every row, so the two never mix.
+Any server speaking /v1/chat/completions in the OpenAI shape is an
+LLM_ENDPOINT/LLM_MODEL change, not a code change. The model is recorded in
+model_version on every row, so labels from two models never mix.
 """
 
 from __future__ import annotations
@@ -23,8 +23,8 @@ class OpenAICompatible:
         body = json.dumps({
             "model": self.model,
             "temperature": 0,
-            # JSON mode: Ollama constrains decoding to valid JSON, which is what
-            # makes a 4B model usable here at all.
+            # JSON mode: the server constrains decoding to valid JSON, so a
+            # reply is parseable even when the model would have added prose.
             "response_format": {"type": "json_object"},
             "messages": [
                 {"role": "system", "content": system},

@@ -1,7 +1,10 @@
 # Hand-written DAG (NOT sent-gen) -- DAG 3 of the stock-tv design:
 # news_entity_sentiment. Labels new silver_news_articles with entity-level
-# sentiment using the local Qwen model served by Ollama (namespace llm,
-# platform-gitops/manifests/ollama.yaml). Code: news_nlp/.
+# sentiment using Qwen on the lab AI gateway, the same endpoint, key and model
+# reverse_etl_itviec's match_jobs_ai reads from `ai-gateway-credentials`.
+# Code: news_nlp/. The model name comes from the secret and is recorded in
+# model_version on every row, so a gateway model change starts a new,
+# separately comparable series instead of mixing labels.
 #
 # Scheduled 10 minutes after transform_vnnews (15,45 -> 25,55). It does NOT need
 # to wait for that run: the job reads whatever silver holds and keeps its own
@@ -9,7 +12,7 @@
 # the next run, never skipped and never labelled twice.
 #
 # The job stops taking new articles after 25 minutes (RUN_BUDGET_SECONDS) and
-# execution_timeout is 28, so a slow CPU model ends a run green with partial
+# execution_timeout is 28, so a slow gateway ends a run green with partial
 # coverage instead of overlapping the next one. max_active_runs=1 for the same
 # reason.
 #
@@ -21,8 +24,6 @@ from airflow import DAG
 from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
 from kubernetes.client import models as k8s
 
-MODEL = "qwen3:4b-instruct-2507-q4_K_M"  # must match platform-gitops/manifests/ollama.yaml
-
 with DAG(
     dag_id="news_entity_sentiment",
     default_args={
@@ -30,7 +31,7 @@ with DAG(
         "depends_on_past": False,
         "retries": 0,  # the next run 30 min later is the retry; the watermark makes it safe
     },
-    description="Entity-level sentiment on new news articles (local Qwen via Ollama)",
+    description="Entity-level sentiment on new news articles (Qwen via the lab AI gateway)",
     schedule="25,55 0-15,23 * * *",  # 10m after transform_vnnews; 06:00-22:59 ICT
     start_date=datetime(2026, 1, 1),
     catchup=False,
@@ -65,7 +66,29 @@ with DAG(
                     )
                 ),
             ),
-            k8s.V1EnvVar(name="LLM_ENDPOINT", value="http://ollama.llm.svc.cluster.local:11434/v1"),
-            k8s.V1EnvVar(name="LLM_MODEL", value=MODEL),
+            k8s.V1EnvVar(
+                name="LLM_ENDPOINT",
+                value_from=k8s.V1EnvVarSource(
+                    secret_key_ref=k8s.V1SecretKeySelector(
+                        name="ai-gateway-credentials", key="endpoint"
+                    )
+                ),
+            ),
+            k8s.V1EnvVar(
+                name="LLM_API_KEY",
+                value_from=k8s.V1EnvVarSource(
+                    secret_key_ref=k8s.V1SecretKeySelector(
+                        name="ai-gateway-credentials", key="api_key"
+                    )
+                ),
+            ),
+            k8s.V1EnvVar(
+                name="LLM_MODEL",
+                value_from=k8s.V1EnvVarSource(
+                    secret_key_ref=k8s.V1SecretKeySelector(
+                        name="ai-gateway-credentials", key="model"
+                    )
+                ),
+            ),
         ],
     )

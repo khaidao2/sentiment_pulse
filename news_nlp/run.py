@@ -21,7 +21,8 @@ worked from the end that matters.
 
 Env:
   CLICKHOUSE_HOST / CLICKHOUSE_USER / CLICKHOUSE_PASSWORD / CLICKHOUSE_DB
-  LLM_ENDPOINT (default: in-cluster Ollama) / LLM_MODEL / LLM_API_KEY (optional)
+  LLM_ENDPOINT / LLM_MODEL / LLM_API_KEY  (any OpenAI-compatible endpoint; the
+  DAG feeds the lab AI gateway's Qwen from ai-gateway-credentials)
 """
 
 from __future__ import annotations
@@ -42,8 +43,6 @@ from pydantic import ValidationError
 
 log = logging.getLogger("news_nlp")
 
-DEFAULT_ENDPOINT = "http://ollama.llm.svc.cluster.local:11434/v1"
-DEFAULT_MODEL = "qwen3:4b-instruct-2507-q4_K_M"  # non-thinking, ~2.5 GB, CPU-friendly
 MAX_ARTICLES_PER_RUN = 60
 RUN_BUDGET_SECONDS = 25 * 60   # the DAG runs every 30 min with a 28 min timeout
 MAX_FAILURE_RATE = 0.25
@@ -161,8 +160,8 @@ def main(argv: list[str] | None = None) -> int:
         password=os.environ.get("CLICKHOUSE_PASSWORD", ""),
         database=os.environ.get("CLICKHOUSE_DB", "default"),
     )
-    model = os.environ.get("LLM_MODEL", DEFAULT_MODEL)
-    complete = OpenAICompatible(os.environ.get("LLM_ENDPOINT", DEFAULT_ENDPOINT), model,
+    model = os.environ["LLM_MODEL"]
+    complete = OpenAICompatible(os.environ["LLM_ENDPOINT"], model,
                                 os.environ.get("LLM_API_KEY", ""))
     store.ensure_tables()
     aliases = aliases_from_rows(store.rows("SELECT * FROM security_aliases"))
