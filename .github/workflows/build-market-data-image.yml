@@ -1,0 +1,76 @@
+name: build-market-data-image
+
+# Builds the SSI market-data runner (DAG 2) and pushes it to GHCR on every
+# push to main that touches market_data/. The tests gate the build, for the reason
+# build-reverse-etl-image.yml gives: a module missing from the image passes every
+# unit test (tests/test_layering.py checks the COPY line for that).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "market_data/**"
+      - ".github/workflows/build-market-data-image.yml"
+  workflow_dispatch: {}
+
+concurrency:
+  group: build-market-data-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"       # the image's base, so imports match
+          cache: pip
+
+      # requirements.txt is the RUNTIME set the image installs; pytest is the
+      # only addition. There is no dev-requirements file on purpose -- a second
+      # list is a second thing to drift from the image.
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r market_data/requirements.txt pytest
+
+      - name: Test
+        working-directory: market_data
+        run: python -m pytest tests -q
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Derive tags
+        id: tags
+        run: echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ./market_data
+          file: ./market_data/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/khaidao2/sentiment-pulse-market-data:latest
+            ghcr.io/khaidao2/sentiment-pulse-market-data:sha-${{ steps.tags.outputs.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
