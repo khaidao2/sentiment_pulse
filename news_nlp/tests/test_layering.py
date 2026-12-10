@@ -34,3 +34,15 @@ def test_image_ships_every_module():
     copy = next(line for line in dockerfile.splitlines() if line.startswith("COPY ") and ".py" in line)
     modules = {p.name for p in PKG.glob("*.py")}
     assert modules <= set(copy.split()[1:-1]), "add new modules to the Dockerfile COPY line"
+
+
+def test_dag_and_ollama_serve_the_same_model():
+    """The DAG asks for MODEL; Ollama pulls MODEL. A mismatch is a 404 every run."""
+    import re
+
+    repo = PKG.parent
+    dag = (repo / "dags" / "news_entity_sentiment_dag.py").read_text(encoding="utf-8")
+    ollama = (repo / "platform-gitops" / "manifests" / "ollama.yaml").read_text(encoding="utf-8")
+    [dag_model] = re.findall(r'^MODEL = "([^"]+)"', dag, re.MULTILINE)
+    [pulled] = re.findall(r'name: MODEL, value: "([^"]+)"', ollama)
+    assert dag_model == pulled

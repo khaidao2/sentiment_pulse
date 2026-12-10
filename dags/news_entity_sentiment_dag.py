@@ -1,0 +1,71 @@
+# Hand-written DAG (NOT sent-gen) -- DAG 3 of the stock-tv design:
+# news_entity_sentiment. Labels new silver_news_articles with entity-level
+# sentiment using the local Qwen model served by Ollama (namespace llm,
+# platform-gitops/manifests/ollama.yaml). Code: news_nlp/.
+#
+# Scheduled 10 minutes after transform_vnnews (15,45 -> 25,55). It does NOT need
+# to wait for that run: the job reads whatever silver holds and keeps its own
+# watermark in news_entity_runs, so an article that lands late is picked up by
+# the next run, never skipped and never labelled twice.
+#
+# The job stops taking new articles after 25 minutes (RUN_BUDGET_SECONDS) and
+# execution_timeout is 28, so a slow CPU model ends a run green with partial
+# coverage instead of overlapping the next one. max_active_runs=1 for the same
+# reason.
+#
+# SHIPS PAUSED: unpause after the first manual `--dry-run` against the live
+# model has been read by a human.
+from datetime import datetime, timedelta
+
+from airflow import DAG
+from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
+from kubernetes.client import models as k8s
+
+MODEL = "qwen3:4b-instruct-2507-q4_K_M"  # must match platform-gitops/manifests/ollama.yaml
+
+with DAG(
+    dag_id="news_entity_sentiment",
+    default_args={
+        "owner": "airflow",
+        "depends_on_past": False,
+        "retries": 0,  # the next run 30 min later is the retry; the watermark makes it safe
+    },
+    description="Entity-level sentiment on new news articles (local Qwen via Ollama)",
+    schedule="25,55 0-15,23 * * *",  # 10m after transform_vnnews; 06:00-22:59 ICT
+    start_date=datetime(2026, 1, 1),
+    catchup=False,
+    max_active_runs=1,
+    is_paused_upon_creation=True,
+    tags=["news", "nlp"],
+) as dag:
+    KubernetesPodOperator(
+        task_id="extract_entities",
+        name="news-entity-sentiment",
+        namespace="airflow",
+        image="ghcr.io/khaidao2/sentiment-pulse-news-nlp:latest",
+        image_pull_policy="Always",
+        cmds=["python"],
+        arguments=["run.py"],
+        in_cluster=True,
+        get_logs=True,
+        on_finish_action="delete_pod",
+        startup_timeout_seconds=600,
+        execution_timeout=timedelta(minutes=28),
+        container_resources=k8s.V1ResourceRequirements(
+            requests={"cpu": "50m", "memory": "128Mi"},
+            limits={"cpu": "500m", "memory": "512Mi"},
+        ),
+        env_vars=[
+            k8s.V1EnvVar(name="CLICKHOUSE_HOST", value="clickhouse.database.svc.cluster.local"),
+            k8s.V1EnvVar(
+                name="CLICKHOUSE_PASSWORD",
+                value_from=k8s.V1EnvVarSource(
+                    secret_key_ref=k8s.V1SecretKeySelector(
+                        name="clickhouse-credentials", key="password"
+                    )
+                ),
+            ),
+            k8s.V1EnvVar(name="LLM_ENDPOINT", value="http://ollama.llm.svc.cluster.local:11434/v1"),
+            k8s.V1EnvVar(name="LLM_MODEL", value=MODEL),
+        ],
+    )
