@@ -1,0 +1,28 @@
+# Tests for the seeds. The Python ticker guard (news_nlp/aliases.py) reads the
+# same rows, and its own tests pin the guard's behaviour on this file.
+version: 2
+
+seeds:
+  - name: security_aliases
+    description: >-
+      Alias -> canonical ticker map for news entity resolution. alias_norm is
+      lowercase NFC Vietnamese with diacritics. requires_context=1 marks a ticker
+      that is also an ordinary word or acronym (GAS, CEO, ONE, ...): it counts
+      only inside financial syntax, next to its company name, or when the LLM
+      confirms it.
+    columns:
+      - name: alias_norm
+        data_tests: [not_null]
+      - name: symbol
+        data_tests: [not_null]
+      - name: sector_code
+        data_tests: [not_null]
+      - name: alias_type
+        data_tests:
+          - accepted_values:
+              values: ["ticker", "company_name", "short_name", "manual"]
+      - name: requires_context
+        data_tests:
+          - accepted_values:
+              values: [0, 1]
+              quote: false

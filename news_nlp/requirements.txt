@@ -1,0 +1,2 @@
+# Runtime deps for the news entity-sentiment image. The guard (aliases.py) is
+# stdlib-only; later stages add their clients here.

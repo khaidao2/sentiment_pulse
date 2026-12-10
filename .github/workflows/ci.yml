@@ -12,7 +12,7 @@ name: ci
 # Four jobs, cheapest first, so the fastest signal arrives first:
 #   architecture - import-graph rules. No dependencies, seconds.
 #   lint         - ruff. Seconds.
-#   test         - both suites, in parallel.
+#   test         - every suite, in parallel.
 #   mutation     - are the tests load-bearing? Minutes, so it runs last.
 
 on:
@@ -90,6 +90,8 @@ jobs:
             install: pip install -r api_crawler/requirements.txt pytest && pip install -e data-contracts
           - suite: reverse_etl
             install: pip install -r reverse_etl/requirements.txt pytest
+          - suite: news_nlp
+            install: pip install -r news_nlp/requirements.txt pytest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

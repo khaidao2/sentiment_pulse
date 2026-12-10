@@ -7,6 +7,8 @@
 # with their data tests. A graph selector, not a list: the explicit list missed
 # silver_news_clusters when it was added, so its relationship tests (selected via
 # silver_news_articles) ran against a table that was never built.
+# security_aliases+ is the same idea for the hand-curated alias seed: an edited
+# CSV reloads on the next run, and any model built on it is rebuilt with it.
 from datetime import datetime, timedelta
 
 from airflow import DAG
@@ -36,7 +38,7 @@ with DAG(
         image="ghcr.io/khaidao2/sentiment-pulse-dbt:latest",
         image_pull_policy="Always",
         cmds=["dbt"],
-        arguments=["build", "--select", "bronze_vnnews+"],
+        arguments=["build", "--select", "bronze_vnnews+", "security_aliases+"],
         in_cluster=True,
         get_logs=True,
         on_finish_action="delete_pod",
