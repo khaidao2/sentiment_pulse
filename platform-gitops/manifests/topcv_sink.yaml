@@ -18,7 +18,7 @@ spec:
     spec:
       containers:
         - name: topcv-sink
-          image: ghcr.io/khaidao2/sentiment-pulse-crawler:sha-a797ae0
+          image: ghcr.io/khaidao2/sentiment-pulse-crawler:sha-ea695eb
           imagePullPolicy: Always
           command: ["python", "-m", "api_crawler.sink"]
           env:
