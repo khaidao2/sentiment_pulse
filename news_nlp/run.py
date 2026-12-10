@@ -1,0 +1,180 @@
+"""DAG 3 `news_entity_sentiment`: label new articles with entity-level sentiment.
+
+    python run.py              # process pending articles, write results
+    python run.py --dry-run    # process up to --limit, print rows, write nothing
+
+Lessons carried over from reverse_etl/match_jobs_ai.py, which hit each one:
+
+  * WATERMARK IN THE TARGET. news_entity_runs records every article processed
+    under a model_version, including ones with zero entities, so a re-run
+    never re-asks the model and a new model_version reprocesses everything
+    side by side without touching old rows.
+  * COMMIT PER ARTICLE. Rows and the run marker are written after each
+    article, so a pod killed mid-run keeps its progress.
+  * RUN BUDGET under the DAG's execution_timeout, so a slow CPU model ends
+    the run green with partial coverage instead of being killed red.
+  * FAILURE IS PER ARTICLE; the run fails only above MAX_FAILURE_RATE. An
+    article that fails MAX_ATTEMPTS times is parked, not retried for ever.
+
+Newest articles first: features read the last sessions, so a backlog is
+worked from the end that matters.
+
+Env:
+  CLICKHOUSE_HOST / CLICKHOUSE_USER / CLICKHOUSE_PASSWORD / CLICKHOUSE_DB
+  LLM_ENDPOINT (default: in-cluster Ollama) / LLM_MODEL / LLM_API_KEY (optional)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import sys
+import time
+import urllib.error
+from datetime import UTC, date, datetime
+from typing import Protocol
+
+from aliases import Alias, aliases_from_rows
+from extract import Complete, extract, model_version
+from pydantic import ValidationError
+
+log = logging.getLogger("news_nlp")
+
+DEFAULT_ENDPOINT = "http://ollama.llm.svc.cluster.local:11434/v1"
+DEFAULT_MODEL = "qwen3:4b-instruct-2507-q4_K_M"  # non-thinking, ~2.5 GB, CPU-friendly
+MAX_ARTICLES_PER_RUN = 60
+RUN_BUDGET_SECONDS = 25 * 60   # the DAG runs every 30 min with a 28 min timeout
+MAX_FAILURE_RATE = 0.25
+MAX_ATTEMPTS = 3
+
+_RETRYABLE = (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError,
+              ValidationError)
+
+
+class Store(Protocol):
+    def rows(self, sql: str) -> list[dict]: ...
+    def insert(self, table: str, rows: list[dict]) -> None: ...
+
+
+def pending_sql(version: str, limit: int) -> str:
+    v = version.replace("'", "")
+    return f"""
+        SELECT a.content_hash AS content_hash, a.article_id AS article_id,
+               a.title AS title, a.body_text AS body_text,
+               toString(a.published_at) AS published_at,
+               toString(a.first_seen_at) AS first_seen_at,
+               coalesce(r.attempts, 0) AS attempts
+        FROM silver_news_articles AS a
+        LEFT JOIN (
+            SELECT content_hash, status, attempts
+            FROM news_entity_runs FINAL WHERE model_version = '{v}'
+        ) AS r ON r.content_hash = a.content_hash
+        WHERE coalesce(r.status, '') != 'ok' AND coalesce(r.attempts, 0) < {MAX_ATTEMPTS}
+        ORDER BY a.first_seen_at DESC
+        LIMIT {int(limit)}
+        SETTINGS join_use_nulls = 1
+    """
+
+
+def _day(article: dict) -> date:
+    stamp = article.get("published_at") or article["first_seen_at"]
+    return date.fromisoformat(str(stamp)[:10])
+
+
+def _now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+
+
+def process(store: Store, aliases: list[Alias], complete: Complete, model: str, *,
+            limit: int = MAX_ARTICLES_PER_RUN, budget: float = RUN_BUDGET_SECONDS,
+            write: bool = True, clock=time.monotonic) -> dict[str, int]:
+    version = model_version(model)
+    articles = store.rows(pending_sql(version, limit))
+    stats = {"pending": len(articles), "ok": 0, "failed": 0, "rows": 0, "dropped": 0,
+             "skipped_budget": 0}
+    t0 = clock()
+    for i, a in enumerate(articles):
+        if clock() - t0 > budget:
+            stats["skipped_budget"] = len(articles) - i
+            log.info("run budget spent; %d articles left for the next run", len(articles) - i)
+            break
+        started = clock()
+        run = {"content_hash": a["content_hash"], "model_version": version,
+               "attempts": int(a.get("attempts") or 0) + 1, "n_rows": 0, "n_dropped": 0,
+               "error": "", "status": "ok"}
+        try:
+            out = extract(content_hash=a["content_hash"], article_id=a["article_id"],
+                          title=a.get("title"), body=a.get("body_text"), published=_day(a),
+                          aliases=aliases, complete=complete, model=model)
+        except _RETRYABLE as exc:
+            run.update(status="failed", error=f"{type(exc).__name__}: {exc}"[:500])
+            stats["failed"] += 1
+            log.warning("article %s failed: %s", a["content_hash"][:12], run["error"])
+        else:
+            rows = [_row(r.model_dump(), a) for r in out.rows]
+            run.update(n_rows=len(rows), n_dropped=sum(out.dropped.values()))
+            stats["ok"] += 1
+            stats["rows"] += len(rows)
+            stats["dropped"] += run["n_dropped"]
+            if write:
+                store.insert("news_entity_sentiment", rows)
+            else:
+                for r in rows:
+                    print(json.dumps(r, ensure_ascii=False))
+        run.update(seconds=round(clock() - started, 2), processed_at=_now())
+        if write:
+            store.insert("news_entity_runs", [run])
+    return stats
+
+
+def _row(entity: dict, article: dict) -> dict:
+    return {
+        **entity,
+        "published_at": article.get("published_at") or None,
+        "first_seen_at": article["first_seen_at"],
+        "processed_at": _now(),
+        "is_backfilled": 0,
+        "inserted_version": time.time_ns() // 1_000_000,
+    }
+
+
+def failure_rate(stats: dict[str, int]) -> float:
+    done = stats["ok"] + stats["failed"]
+    return stats["failed"] / done if done else 0.0
+
+
+def main(argv: list[str] | None = None) -> int:
+    from clickhouse import ClickHouseHttp
+    from llm import OpenAICompatible
+
+    p = argparse.ArgumentParser()
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--limit", type=int, default=MAX_ARTICLES_PER_RUN)
+    args = p.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+    store = ClickHouseHttp(
+        host=os.environ["CLICKHOUSE_HOST"],
+        user=os.environ.get("CLICKHOUSE_USER", "clickhouse"),
+        password=os.environ.get("CLICKHOUSE_PASSWORD", ""),
+        database=os.environ.get("CLICKHOUSE_DB", "default"),
+    )
+    model = os.environ.get("LLM_MODEL", DEFAULT_MODEL)
+    complete = OpenAICompatible(os.environ.get("LLM_ENDPOINT", DEFAULT_ENDPOINT), model,
+                                os.environ.get("LLM_API_KEY", ""))
+    store.ensure_tables()
+    aliases = aliases_from_rows(store.rows("SELECT * FROM security_aliases"))
+    stats = process(store, aliases, complete, model, limit=args.limit,
+                    write=not args.dry_run)
+    log.info("model_version=%s %s", model_version(model), stats)
+    if failure_rate(stats) > MAX_FAILURE_RATE:
+        log.error("failure rate %.0f%% is above %.0f%%: treating the run as an outage",
+                  100 * failure_rate(stats), 100 * MAX_FAILURE_RATE)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
