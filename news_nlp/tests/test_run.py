@@ -83,3 +83,33 @@ def test_pending_query_scopes_the_watermark_to_the_model_version():
     assert "model_version = 'llm-x-v1'" in sql
     assert f"< {MAX_ATTEMPTS}" in sql and "!= 'ok'" in sql
     assert "ORDER BY a.first_seen_at DESC" in sql
+
+
+class SsiStore(FakeStore):
+    """Answers the three alias queries the way ClickHouse would."""
+
+    def __init__(self, ssi_ready: bool):
+        super().__init__([])
+        self.ssi_ready = ssi_ready
+
+    def rows(self, sql: str) -> list[dict]:
+        if "FROM security_aliases" in sql:
+            seed = Path(__file__).resolve().parents[2] / "dbt" / "seeds" / "security_aliases.csv"
+            import csv
+            with seed.open(encoding="utf-8") as f:
+                return list(csv.DictReader(f))
+        if not self.ssi_ready:
+            raise urllib.error.HTTPError("x", 404, "UNKNOWN_TABLE", {}, None)
+        if "ssi_index_members" in sql:
+            return [{"symbol": "BSR"}]
+        return [{"symbol": "BSR", "name_vi": "Công ty Cổ phần Lọc hóa dầu Bình Sơn",
+                 "icb_code": "0533", "first_trading_date": None, "last_trading_date": ""}]
+
+
+def test_aliases_fall_back_to_the_seed_before_dag2_has_run():
+    from run import load_aliases
+    cold = load_aliases(SsiStore(ssi_ready=False))
+    warm = load_aliases(SsiStore(ssi_ready=True))
+    assert len(cold) == len(ALIASES)
+    assert {a.symbol for a in warm} - {a.symbol for a in cold} == {"BSR"}
+    assert any(a.alias_norm == "lọc hóa dầu bình sơn" for a in warm)

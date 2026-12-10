@@ -37,7 +37,7 @@ import urllib.error
 from datetime import UTC, date, datetime
 from typing import Protocol
 
-from aliases import Alias, aliases_from_rows
+from aliases import Alias, aliases_from_rows, aliases_from_ssi
 from extract import Complete, extract, model_version
 from pydantic import ValidationError
 
@@ -139,6 +139,40 @@ def _row(entity: dict, article: dict) -> dict:
     }
 
 
+SSI_EQUITIES_SQL = """
+    SELECT symbol, name_vi, icb_code,
+           toString(first_trading_date) AS first_trading_date,
+           toString(last_trading_date) AS last_trading_date
+    FROM ssi_securities FINAL
+    WHERE stock_type = 'Stock' AND length(symbol) = 3 AND cw_underlying = ''
+"""
+VN30_SQL = """
+    SELECT symbol FROM ssi_index_members FINAL
+    WHERE index_code = 'VN30'
+      AND as_of = (SELECT max(as_of) FROM ssi_index_members WHERE index_code = 'VN30')
+"""
+
+
+def load_aliases(store: Store) -> list[Alias]:
+    """The curated seed, plus SSI's equity list when DAG 2 has synced it.
+
+    Before the first ssi_ohlcv_sync run the SSI tables do not exist; the guard
+    then runs on the seed alone rather than failing the DAG.
+    """
+    seed = aliases_from_rows(store.rows("SELECT * FROM security_aliases"))
+    try:
+        securities = store.rows(SSI_EQUITIES_SQL)
+        vn30 = [r["symbol"] for r in store.rows(VN30_SQL)]
+    except Exception as exc:  # noqa: BLE001 - a missing table is the expected cold start
+        log.warning("SSI securities unavailable (%s); using the seed aliases only", exc)
+        return seed
+    for r in securities:  # ClickHouse renders a NULL Date as an empty string or \N
+        for k in ("first_trading_date", "last_trading_date"):
+            if r.get(k) in ("", "\\N", None):
+                r[k] = None
+    return aliases_from_ssi(securities, vn30, seed)
+
+
 def failure_rate(stats: dict[str, int]) -> float:
     done = stats["ok"] + stats["failed"]
     return stats["failed"] / done if done else 0.0
@@ -164,7 +198,7 @@ def main(argv: list[str] | None = None) -> int:
     complete = OpenAICompatible(os.environ["LLM_ENDPOINT"], model,
                                 os.environ.get("LLM_API_KEY", ""))
     store.ensure_tables()
-    aliases = aliases_from_rows(store.rows("SELECT * FROM security_aliases"))
+    aliases = load_aliases(store)
     stats = process(store, aliases, complete, model, limit=args.limit,
                     write=not args.dry_run)
     log.info("model_version=%s %s", model_version(model), stats)

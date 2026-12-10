@@ -167,3 +167,13 @@ def test_model_version_records_model_and_prompt():
 def test_sentence_around():
     t = "Một. Hai ba bốn. Năm."
     assert sentence_around(t, t.index("ba"), t.index("ba") + 2) == "Hai ba bốn."
+
+
+def test_prompt_caps_unconfirmed_candidates():
+    from aliases import Mention
+    from extract import MAX_UNCONFIRMED
+    pending = [Mention(f"A{i:02d}", "SECTOR:OTHER", f"A{i:02d}", i * 5, i * 5 + 3, "ticker", "unconfirmed")
+               for i in range(40)]
+    p = user_prompt("x", [], pending)
+    assert p.count("UNCONFIRMED") == MAX_UNCONFIRMED
+    assert "A00" in p and "A39" not in p

@@ -30,6 +30,7 @@ import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
+from functools import lru_cache
 from pathlib import Path
 
 # Old-style Vietnamese tone placement ("hoà") vs new-style ("hòa"). Both are in
@@ -134,19 +135,21 @@ def load_seed(path: Path) -> list[Alias]:
         return aliases_from_rows(csv.DictReader(f))
 
 
+@lru_cache(maxsize=16384)
 def _name_pattern(alias_norm: str) -> re.Pattern[str]:
     body = r"\s+".join(re.escape(w) for w in alias_norm.split())
     return re.compile(rf"(?<!\w){body}(?!\w)", re.IGNORECASE)
 
 
+@lru_cache(maxsize=16384)
 def _ticker_pattern(symbol: str) -> re.Pattern[str]:
     # Case-SENSITIVE: "giá gas" is never GAS. "VCBS" is never VCB.
     return re.compile(rf"(?<!\w){re.escape(symbol)}(?!\w)")
 
 
-def _in_financial_syntax(folded: str, start: int, end: int) -> bool:
+def _in_financial_syntax(folded: str, start: int, end: int, parens: bool = True) -> bool:
     before, after = folded[:start], folded[end:]
-    if re.search(r"\(\s*(?:(?:hose|hnx|upcom)\s*:\s*)?$", before, re.IGNORECASE) and \
+    if parens and re.search(r"\(\s*(?:(?:hose|hnx|upcom)\s*:\s*)?$", before, re.IGNORECASE) and \
             re.match(r"\s*\)", after):
         return True
     return re.search(rf"(?<!\w){_FIN_PREFIX}$", before, re.IGNORECASE) is not None
@@ -161,6 +164,52 @@ def _drop_overlaps(mentions: list[Mention]) -> list[Mention]:
     return sorted(kept, key=lambda m: m.start)
 
 
+_TICKER_TOKEN = re.compile(r"(?<!\w)[A-Z0-9]{3}(?!\w)")
+_WORD = re.compile(r"\w+")
+
+#: Tickers that are also everyday acronyms or currency and city codes in
+#: Vietnamese news. Measured on the first 314 articles: USD 461 bare hits,
+#: VND 54, HCM 54 ("TP.HCM"), CPI accepted 8 times from "(CPI)". For these,
+#: "(XXX)" is how the acronym is introduced, so parentheses are not financial
+#: syntax, and a bare hit is not worth a question to the model (CAR is the
+#: capital adequacy ratio in bank news). "mã VND" or
+#: "cổ phiếu VND" still counts.
+ACRONYMS = frozenset({
+    "USD", "VND", "EUR", "JPY", "CNY", "HCM", "CPI", "GDP", "FDI", "IPO", "ETF", "PMI",
+    "OTC", "EPS", "ROE", "ROA", "NIM", "LDR", "IMF", "FED", "SBV", "EVN", "PVN", "TKV",
+    "CEO", "CFO", "API", "ESG", "BOT", "BCT", "CAR",
+})
+
+
+@dataclass(frozen=True)
+class _Index:
+    tickers: dict[str, tuple[Alias, ...]]
+    names: dict[str, tuple[tuple[re.Pattern[str], tuple[Alias, ...]], ...]]
+
+
+@lru_cache(maxsize=4)
+def _index(aliases: tuple[Alias, ...]) -> _Index:
+    """Tickers by code; names by first word, longest first. Built once per alias set.
+
+    Scanning the text once and looking candidates up is what keeps ~4,400
+    aliases at milliseconds per article; one regex per alias was 0.3 s.
+    """
+    tickers: dict[str, list[Alias]] = {}
+    by_norm: dict[str, list[Alias]] = {}
+    for a in aliases:
+        if a.alias_type == TICKER:
+            tickers.setdefault(a.symbol, []).append(a)
+        else:
+            by_norm.setdefault(a.alias_norm, []).append(a)
+    names: dict[str, list[tuple[re.Pattern[str], tuple[Alias, ...]]]] = {}
+    for norm in sorted(by_norm, key=len, reverse=True):
+        first = _WORD.match(norm)
+        if first:
+            names.setdefault(first.group(), []).append((_name_pattern(norm), tuple(by_norm[norm])))
+    return _Index({k: tuple(v) for k, v in tickers.items()},
+                  {k: tuple(v) for k, v in names.items()})
+
+
 def resolve(text: str, aliases: Iterable[Alias], as_of: date) -> Resolution:
     """Find ticker and company mentions in `text` and apply the guard.
 
@@ -169,19 +218,24 @@ def resolve(text: str, aliases: Iterable[Alias], as_of: date) -> Resolution:
     old news resolves names as they were then.
     """
     folded = fold(text)
-    live = [a for a in aliases if a.valid_on(as_of)]
+    index = _index(tuple(aliases))
 
     names: list[Mention] = []
     tickers: list[tuple[Mention, bool]] = []  # (mention, requires_context)
-    for a in live:
-        if a.alias_type == TICKER:
-            for m in _ticker_pattern(a.symbol).finditer(folded):
+    for m in _TICKER_TOKEN.finditer(folded):
+        for a in index.tickers.get(m.group(), ()):
+            if a.valid_on(as_of):
                 tickers.append((Mention(a.symbol, a.sector_code, text[m.start():m.end()],
                                         m.start(), m.end(), TICKER, ""), a.requires_context))
-        else:
-            for m in _name_pattern(a.alias_norm).finditer(folded):
-                names.append(Mention(a.symbol, a.sector_code, text[m.start():m.end()],
-                                     m.start(), m.end(), a.alias_type, "name"))
+    for w in _WORD.finditer(folded):
+        for pattern, group in index.names.get(w.group().lower(), ()):
+            m = pattern.match(folded, w.start())
+            if not m:
+                continue
+            for a in group:
+                if a.valid_on(as_of):
+                    names.append(Mention(a.symbol, a.sector_code, text[m.start():m.end()],
+                                         m.start(), m.end(), a.alias_type, "name"))
 
     named_symbols = {m.symbol for m in names}
     accepted: dict[int, Mention] = {}
@@ -189,7 +243,8 @@ def resolve(text: str, aliases: Iterable[Alias], as_of: date) -> Resolution:
     for mention, needs_ctx in tickers:
         if not needs_ctx:
             reason = "unambiguous"
-        elif _in_financial_syntax(folded, mention.start, mention.end):
+        elif _in_financial_syntax(folded, mention.start, mention.end,
+                                  parens=mention.symbol not in ACRONYMS):
             reason = "financial_syntax"
         elif mention.symbol in named_symbols:
             reason = "company_name"
@@ -206,7 +261,7 @@ def resolve(text: str, aliases: Iterable[Alias], as_of: date) -> Resolution:
     def _anchor(k: Mention) -> bool:
         return k.alias_type == TICKER and (
             k.reason in ("financial_syntax", "ticker_list")
-            or _in_financial_syntax(folded, k.start, k.end))
+            or _in_financial_syntax(folded, k.start, k.end, parens=k.symbol not in ACRONYMS))
 
     changed = True
     while changed and pending:
@@ -220,9 +275,93 @@ def resolve(text: str, aliases: Iterable[Alias], as_of: date) -> Resolution:
                 changed = True
 
     kept = _drop_overlaps(list(accepted.values()) + names)
-    unconfirmed = [_with_reason(m, "unconfirmed") for m in pending.values()]
+    unconfirmed = [_with_reason(m, "unconfirmed") for m in pending.values()
+                   if m.symbol not in ACRONYMS]
     return Resolution(tuple(kept), tuple(sorted(unconfirmed, key=lambda m: m.start)))
 
 
 def _with_reason(m: Mention, reason: str) -> Mention:
     return Mention(m.symbol, m.sector_code, m.span, m.start, m.end, m.alias_type, reason)
+
+
+# --- SSI securities as alias rows ---------------------------------------------
+#
+# The seed is ~80 hand-checked rows; SSI lists ~1,500 equities. Rules for the
+# generated rows, each a precision decision:
+#
+#   * the seed WINS: a (alias, symbol) pair already in the seed is not
+#     regenerated, and a ticker the seed marks requires_context stays so;
+#   * an SSI ticker requires context unless it is in the CURRENT VN30. Most of
+#     the 1,500 codes are three upper-case letters nobody writes outside
+#     financial syntax, and some are words (VND is VNDirect and the currency);
+#   * the full legal name is a company_name alias; the name with its legal
+#     form stripped ("Công ty Cổ phần Thép Nam Kim" -> "thép nam kim") is a
+#     short_name only when at least three words remain, so "Công ty Cổ phần
+#     32" never makes "32" an alias.
+
+# (legal form, what is left in front of the name). A bank keeps "ngân hàng":
+# without it "Ngân hàng TMCP Đông Nam Á" became "đông nam á" (Southeast Asia)
+# and "Công Thương Việt Nam" matched the Ministry of Industry and Trade.
+_LEGAL_FORMS = (
+    ("ngân hàng thương mại cổ phần", "ngân hàng"), ("ngân hàng tmcp", "ngân hàng"),
+    ("tổng công ty cổ phần", "tổng công ty"), ("công ty tnhh một thành viên", ""),
+    ("công ty cổ phần", ""), ("công ty tnhh", ""), ("ctcp", ""),
+)
+
+# ICB subsector code (4 digits, as SSI reports it) -> our sector codes. First
+# match on prefix wins, so the specific entries come first.
+_ICB_SECTOR = (
+    ("1757", "SECTOR:STEEL"), ("0", "SECTOR:OIL_GAS"), ("13", "SECTOR:CHEMICALS"),
+    ("1", "SECTOR:INDUSTRIAL"), ("23", "SECTOR:INDUSTRIAL"), ("2", "SECTOR:INDUSTRIAL"),
+    ("5751", "SECTOR:AVIATION"), ("575", "SECTOR:TOURISM"), ("53", "SECTOR:RETAIL"),
+    ("3", "SECTOR:CONSUMER"), ("5", "SECTOR:CONSUMER"), ("7", "SECTOR:UTILITIES"),
+    ("83", "SECTOR:BANKING"), ("85", "SECTOR:INSURANCE"), ("86", "SECTOR:REAL_ESTATE"),
+    ("87", "SECTOR:SECURITIES"), ("9", "SECTOR:TECHNOLOGY"),
+)
+
+
+def icb_sector(icb_code: str) -> str:
+    code = (icb_code or "").strip()
+    for prefix, sector in _ICB_SECTOR:
+        if code.startswith(prefix):
+            return sector
+    return "SECTOR:OTHER"
+
+
+def strip_legal_form(name_norm: str) -> str:
+    for form, keep in _LEGAL_FORMS:
+        if name_norm.startswith(form + " "):
+            return f"{keep} {name_norm[len(form) + 1:].strip()}".strip()
+    return name_norm
+
+
+def aliases_from_ssi(securities: Iterable[Mapping[str, object]], vn30: Iterable[str],
+                     seed: list[Alias]) -> list[Alias]:
+    """Seed rows plus generated rows for every SSI equity the seed does not cover."""
+    vn30 = {s.upper() for s in vn30}
+    have = {(a.alias_norm, a.symbol) for a in seed}
+    ambiguous = {a.symbol for a in seed if a.alias_type == TICKER and a.requires_context}
+    out = list(seed)
+    for s in securities:
+        symbol = str(s["symbol"]).upper()
+        sector = icb_sector(str(s.get("icb_code") or ""))
+        start = _as_date(s.get("first_trading_date") or "2000-01-01")
+        end = _as_date(s.get("last_trading_date") or "2099-12-31")
+        rows = [(symbol.lower(), TICKER,
+                 symbol in ambiguous or symbol not in vn30)]
+        full = normalize_alias(str(s.get("name_vi") or ""))
+        if full:
+            rows.append((full, "company_name", False))
+            if full.startswith("ngân hàng thương mại cổ phần "):
+                # how the press writes it: "Ngân hàng TMCP Ngoại thương Việt Nam"
+                rows.append(("ngân hàng tmcp " + full[len("ngân hàng thương mại cổ phần "):],
+                             "company_name", False))
+            short = strip_legal_form(full)
+            if short != full and len(short.split()) >= 3:
+                rows.append((short, "short_name", False))
+        for alias_norm, kind, needs_ctx in rows:
+            if (alias_norm, symbol) in have:
+                continue
+            have.add((alias_norm, symbol))
+            out.append(Alias(alias_norm, symbol, sector, kind, needs_ctx, start, end))
+    return out
