@@ -1,0 +1,47 @@
+name: vnnews
+kind: producer
+schema_file: data-contracts/schemas/raw/vnnews.avsc
+
+apicurio:
+  group_id: sentiment-pulse
+  artifact_id: vnnews-schema
+  type: AVRO
+
+kafka:
+  topic: sentiment-pulse.vnnews
+  bootstrap_servers: kafka.kafka.svc.cluster.local:9092
+
+sink:
+  clickhouse:
+    table: vnnews
+    database: default
+
+# Per-source scraping knobs. sent-gen turns each key into an env var
+# (UPPER_CASE) on the generated DAG's pod; the crawler reads them via
+# api_crawler/jobs/vnnews/config.py. This YAML is the single source of truth —
+# the crawler never parses it, it only reads the injected env.
+crawler:
+  feeds: >-
+    cafef|https://cafef.vn/thi-truong-chung-khoan.rss,
+    cafef|https://cafef.vn/tai-chinh-ngan-hang.rss,
+    cafef|https://cafef.vn/doanh-nghiep.rss,
+    vietstock|https://vietstock.vn/830/chung-khoan/co-phieu.rss,
+    vietstock|https://vietstock.vn/737/doanh-nghiep/hoat-dong-kinh-doanh.rss,
+    vietstock|https://vietstock.vn/757/tai-chinh/ngan-hang.rss,
+    vneconomy|https://vneconomy.vn/chung-khoan.rss,
+    vneconomy|https://vneconomy.vn/tai-chinh.rss,
+    vneconomy|https://vneconomy.vn/thi-truong.rss
+  delay: 1.0
+  max_articles_per_feed: 50
+  max_retries: 3
+  lookback_hours: 48
+
+airflow:
+  # Every 30 minutes from 06:00 to 22:59 Asia/Ho_Chi_Minh (UTC+7) = 23:00-15:59 UTC.
+  schedule: "*/30 0-15,23 * * *"
+  namespace: airflow
+  image: ghcr.io/khaidao2/sentiment-pulse-crawler:latest
+  command: "cd /app && python -m api_crawler.jobs.vnnews"
+  resources:
+    cpu: "500m"
+    memory: "512Mi"
