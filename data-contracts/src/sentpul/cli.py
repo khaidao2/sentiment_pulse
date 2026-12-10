@@ -155,12 +155,16 @@ def _emit(path: Path, content: str, dry_run: bool) -> None:
         click.echo(f"  wrote {path}")
 
 
-def _render_topics(contracts: list[Contract], dry_run: bool) -> None:
-    """Emit the reconciler's desired topic set from every contract.
+def _is_minio_sink(c: Contract) -> bool:
+    """A streaming contract that runs the generic Kafka -> MinIO sink."""
+    return c.kind == "streaming" and "api_crawler.sink" in ((c.workload or {}).get("command") or [])
 
-    Aggregate, so it cannot go through _render_contract: one file names every
-    topic. Producer and streaming contracts for the same stream declare the
-    same topic, so the set is deduped and ordered by name for a stable diff.
+
+def desired_topics(contracts: list[Contract]) -> list[dict]:
+    """The reconciler's desired topic set: every contract's topic plus, for each
+    MinIO sink, its `<topic>.dlt` dead-letter topic. Deduped, ordered by name.
+
+    Public so the drift test regenerates from this instead of copying it.
     """
     seen: dict[str, dict] = {}
     for c in contracts:
@@ -171,7 +175,24 @@ def _render_topics(contracts: list[Contract], dry_run: bool) -> None:
             "replication_factor": c.kafka.get(
                 "replication_factor", config.TOPIC_REPLICATION_FACTOR_DEFAULT),
         })
-    topics = [seen[k] for k in sorted(seen)]
+        # A MinIO sink parks records that do not fit its schema on `<topic>.dlt`
+        # (api_crawler/sink/config.py DLT_TOPIC); create it with the topic so the
+        # first poison pill has somewhere to go instead of failing delivery.
+        if _is_minio_sink(c):
+            dlt = f"{topic}{config.DLT_SUFFIX}"
+            seen.setdefault(dlt, {"name": dlt, "partitions": 1,
+                                  "replication_factor": config.TOPIC_REPLICATION_FACTOR_DEFAULT})
+    return [seen[k] for k in sorted(seen)]
+
+
+def _render_topics(contracts: list[Contract], dry_run: bool) -> None:
+    """Emit the reconciler's desired topic set from every contract.
+
+    Aggregate, so it cannot go through _render_contract: one file names every
+    topic. Producer and streaming contracts for the same stream declare the
+    same topic, so the set is deduped and ordered by name for a stable diff.
+    """
+    topics = desired_topics(contracts)
     click.echo(f"[topics] {len(topics)} topic(s)")
     _emit(config.TOPICS_MANIFEST,
           render_template("kafka_topics_configmap.yaml.jinja",

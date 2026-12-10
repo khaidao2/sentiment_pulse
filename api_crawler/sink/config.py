@@ -15,6 +15,11 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 # ── which topic to archive ───────────────────────────────────────────────
 KAFKA_TOPIC = os.environ.get("KAFKA_TOPIC", "sentiment-pulse.itviec")
 KAFKA_GROUP_ID = os.environ.get("KAFKA_GROUP_ID", f"{KAFKA_TOPIC}-minio-sink")
+# Dead-letter topic for records that do not fit the schema. The `.dlt` suffix is
+# also what sent-gen adds to the reconciled topic set for every sink contract, so
+# the topic exists before the first poison pill. Set to "" to disable (then a bad
+# record crash-loops the sink, the old behavior).
+DLT_TOPIC = os.environ.get("DLT_TOPIC", f"{KAFKA_TOPIC}.dlt")
 
 # Avro schema for this topic — the single source of truth for the Parquet column
 # types the sink writes. Ships at a fixed path inside the image (same file the
