@@ -23,3 +23,19 @@ models:
   sentpul:
     # default for every model; individual models override with {{ config(...) }}
     +materialized: view
+
+# Seeds: small, hand-curated reference tables reviewed in git.
+#   security_aliases  ticker / company-name aliases for news entity resolution
+#                     (manual VN30 + the ambiguous tickers the guard must know).
+#                     SSI Securities rows join it once FastConnect keys exist.
+seeds:
+  sentpul:
+    security_aliases:
+      +column_types:
+        alias_norm: String
+        symbol: LowCardinality(String)
+        sector_code: LowCardinality(String)
+        alias_type: LowCardinality(String)
+        requires_context: UInt8
+        valid_from: Date
+        valid_to: Date
