@@ -1,2 +1,4 @@
-# Runtime deps for the news entity-sentiment image. The guard (aliases.py) is
-# stdlib-only; later stages add their clients here.
+# Runtime deps for the news entity-sentiment image. ClickHouse and the model
+# are reached over HTTP with urllib, so the only third-party dependency is the
+# schema validator.
+pydantic>=2.7,<3
