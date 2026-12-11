@@ -1,0 +1,27 @@
+# The airflow-namespace AWS key for the stock-tv board publisher, sealed. A
+# PutObject-only key (stock-getting-it modules/storage_cdn/publisher.tf);
+# rotate with stock-getting-it scripts/rotate_publisher_key.sh.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: stock-tv-publisher-airflow
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: 'https://github.com/khaidao2/sentiment_pulse'
+    targetRevision: HEAD
+    path: platform-gitops/manifests
+    directory:
+      include: 'stock-tv-publisher-sealed-credentials-airflow.yaml'
+  destination:
+    server: 'https://kubernetes.default.svc'
+    namespace: airflow
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
