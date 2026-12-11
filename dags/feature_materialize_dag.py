@@ -13,6 +13,10 @@
 #          which the end-of-day technicals read.
 # Every run rebuilds the whole table (2.2M rows, ~10 s), so a run that missed
 # a late bar or a late-labelled article is corrected by the next one.
+#
+# export_board then publishes the stock-tv trading board's JSON (market_data
+# run.py export) to S3 with a PutObject-only key, only after the features and
+# their leakage tests passed.
 from datetime import datetime, timedelta
 
 from airflow import DAG
@@ -43,7 +47,7 @@ with DAG(
     default_args={"owner": "airflow", "retries": 1, "retry_delay": timedelta(minutes=5)},
     tags=["stock-tv", "features"],
 ) as dag:
-    KubernetesPodOperator(
+    build = KubernetesPodOperator(
         task_id="dbt_build_features",
         name="feature-materialize",
         namespace="airflow",
@@ -68,3 +72,32 @@ with DAG(
             _secret("MINIO_SECRET_KEY", "minio-credentials", "secretKey"),
         ],
     )
+
+    export = KubernetesPodOperator(
+        task_id="export_board",
+        name="board-export",
+        namespace="airflow",
+        image="ghcr.io/khaidao2/sentiment-pulse-market-data:latest",
+        image_pull_policy="Always",
+        cmds=["python", "run.py", "export"],
+        in_cluster=True,
+        get_logs=True,
+        on_finish_action="delete_pod",
+        startup_timeout_seconds=600,
+        execution_timeout=timedelta(minutes=15),
+        # Measured: 1,490 documents built in ~450 MB of Python memory.
+        container_resources=k8s.V1ResourceRequirements(
+            requests={"cpu": "100m", "memory": "512Mi"},
+            limits={"cpu": "1000m", "memory": "1Gi"},
+        ),
+        env_vars=[
+            k8s.V1EnvVar(name="CLICKHOUSE_HOST", value="clickhouse.database.svc.cluster.local"),
+            _secret("CLICKHOUSE_PASSWORD", "clickhouse-credentials", "password"),
+            _secret("AWS_ACCESS_KEY_ID", "stock-tv-publisher-credentials", "access_key_id"),
+            _secret("AWS_SECRET_ACCESS_KEY", "stock-tv-publisher-credentials", "secret_access_key"),
+            _secret("STOCK_TV_BUCKET", "stock-tv-publisher-credentials", "bucket"),
+            _secret("AWS_REGION", "stock-tv-publisher-credentials", "region"),
+        ],
+    )
+
+    build >> export
