@@ -1,10 +1,10 @@
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: mlops-dev-platform
+  name: mlflow
   namespace: argocd
   annotations:
-    # Before credit-api-dev (wave 2), which needs its repository and secrets.
+    # After mlops-environments (wave 0), which sets this namespace's guardrails.
     argocd.argoproj.io/sync-wave: "1"
   finalizers:
     - resources-finalizer.argocd.argoproj.io
@@ -15,10 +15,10 @@ spec:
     targetRevision: HEAD
     path: platform-gitops/manifests
     directory:
-      include: 'mlops-dev-*.yaml'
+      include: 'mlflow.yaml'
   destination:
     server: 'https://kubernetes.default.svc'
-    namespace: mlops-dev
+    namespace: mlops
   syncPolicy:
     automated:
       prune: true
