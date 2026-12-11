@@ -194,6 +194,27 @@ def test_split_parts_stops_at_max_parts():
     assert len(split_parts("x. " * 20_000)) == MAX_PARTS
 
 
+def test_split_parts_bounds_candidates_per_part():
+    from aliases import Mention
+    from extract import split_parts
+    # 25 sentences, one ticker each, short enough that size alone is one part.
+    text = " ".join(f"T{i:02d} tăng." for i in range(25))
+    mentions = [Mention(f"T{i:02d}", "SECTOR:OTHER", f"T{i:02d}", text.index(f"T{i:02d}"),
+                        text.index(f"T{i:02d}") + 3, "ticker", "unambiguous") for i in range(25)]
+    parts = split_parts(text, mentions, most=10)
+    assert [sum(lo <= m.start < hi for m in mentions) for lo, hi in parts] == [10, 10, 5]
+    assert parts[-1][1] == len(text)
+
+
+def test_split_parts_keeps_an_overfull_sentence_whole():
+    from aliases import Mention
+    from extract import split_parts
+    text = ", ".join(f"T{i:02d}" for i in range(15)) + " đều tăng."
+    mentions = [Mention(f"T{i:02d}", "SECTOR:OTHER", f"T{i:02d}", text.index(f"T{i:02d}"),
+                        text.index(f"T{i:02d}") + 3, "ticker", "unambiguous") for i in range(15)]
+    assert split_parts(text, mentions, most=10) == [(0, len(text))]
+
+
 def test_stock_past_the_first_part_gets_its_own_call():
     filler = "Thị trường đi ngang trong phiên sáng nay. " * 120   # ~5,000 characters
     prompts: list[str] = []

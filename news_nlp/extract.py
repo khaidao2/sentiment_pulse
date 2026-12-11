@@ -13,7 +13,7 @@ how each is talked about. So:
 
 v2 (2026-12-11), after an audit of 100 articles found the model dropped most
 tickers of a market wrap: the article goes to the model in parts of at most
-MAX_CHARS, each part listing only its own candidates, so nothing past the first
+MAX_CHARS and MAX_CANDIDATES, each part listing only its own candidates, so nothing past the first
 4,000 characters is lost; the prompt asks for every candidate a part names,
 price-move lists included; and the cap on unconfirmed candidates is gone, as a
 part bounds them. Outcome counts the guard's certain candidates and how many
@@ -52,9 +52,15 @@ PROMPT_VERSION = "v2"
 #: Bound on the text of one model call. A longer article is sent in parts.
 MAX_CHARS = 4000
 
-#: Bound on the parts of one article: 16,000 characters, past the longest of
-#: the 100 audited articles (11,289). The rest is boilerplate and link lists.
-MAX_PARTS = 4
+#: Bound on the distinct candidates of one model call. The reply costs about
+#: 400 characters per entity, and the gateway cuts a call at about 240 s: a
+#: live check on 6 market wraps took 214-249 s for 14-22 entities, 3 of them
+#: timing out. 10 candidates keeps a reply near 4,000 characters, ~100 s.
+MAX_CANDIDATES = 10
+
+#: Bound on the parts of one article: a 60-ticker market wrap, or 32,000
+#: characters. Past it is boilerplate and link lists.
+MAX_PARTS = 8
 
 SYSTEM = f"""Bạn là chuyên gia phân tích tin tức tài chính Việt Nam.
 You read one Vietnamese financial news article and return JSON only:
@@ -110,17 +116,28 @@ def user_prompt(text: str, accepted: list[Mention], pending: list[Mention],
 _BREAK = re.compile(r"\n|(?<=[.!?…])\s")
 
 
-def split_parts(text: str, size: int = MAX_CHARS, limit: int = MAX_PARTS) -> list[tuple[int, int]]:
-    """(start, end) of consecutive parts of at most `size` characters, cut after
-    the last line or sentence end inside each, so a mention is never split."""
+def split_parts(text: str, mentions: list[Mention] = (), size: int = MAX_CHARS,
+                most: int = MAX_CANDIDATES, limit: int = MAX_PARTS) -> list[tuple[int, int]]:
+    """(start, end) of consecutive parts, cut after a line or sentence end, each
+    at most `size` characters and naming at most `most` distinct candidates.
+
+    A single sentence over either bound is a part of its own (a 40-ticker list
+    with no full stop): a mention is never split, and nothing is dropped below
+    `limit` parts.
+    """
+    ends = sorted({m.end() for m in _BREAK.finditer(text)} | {len(text)})
+    by_start = sorted((m.start, m.symbol) for m in mentions)
     parts: list[tuple[int, int]] = []
     start = 0
     while start < len(text) and len(parts) < limit:
-        end = min(start + size, len(text))
-        if end < len(text):
-            cuts = [m.end() for m in _BREAK.finditer(text, start + size // 2, end)]
-            if cuts:
-                end = cuts[-1]
+        end = None
+        for b in ends:
+            if b <= start:
+                continue
+            names = {sym for pos, sym in by_start if start <= pos < b}
+            if end is not None and (b - start > size or len(names) > most):
+                break
+            end = b
         parts.append((start, end))
         start = end
     return parts
@@ -168,7 +185,7 @@ def extract(*, content_hash: str, article_id: str, title: str | None, body: str 
     text = article_text(title, body)
     res = resolve(text, aliases, published)
     accepted, pending = list(res.accepted), list(res.needs_confirmation)
-    spans = split_parts(text)
+    spans = split_parts(text, accepted + pending)
     out = Outcome()
 
     # (scope, symbol) -> (entity, the part's first accepted / pending mention)
