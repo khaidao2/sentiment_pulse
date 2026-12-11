@@ -3,6 +3,9 @@
 #   bronze_*  = raw MinIO Parquet, read in place via s3()   (views, no storage)
 #   silver_*  = cleaned + deduped, 1 row per job             (tables on ClickHouse)
 #   gold_*    = business marts for serving / reverse ETL     (tables on ClickHouse)
+#   models/gold/ also holds the stock-tv feature models (tag: features), named
+#   as the stock-getting-it design names them: trading_calendar, symbol_sectors,
+#   ohlcv_technicals, news_features_sparse, features_daily.
 #
 # Everything lives in one ClickHouse database ('default'); layers are told
 # apart by the model name prefix, not by separate schemas — simpler to start.
