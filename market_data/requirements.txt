@@ -1,0 +1,2 @@
+# DAG 2 runner: SSI and ClickHouse are both reached over HTTP with urllib.
+# No third-party runtime dependency.
