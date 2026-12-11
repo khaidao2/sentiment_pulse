@@ -3,6 +3,7 @@
     python run.py securities                 # all boards + VN30/HNX30 membership
     python run.py ohlcv                      # last --days (default 10) for the universe
     python run.py ohlcv --since 2024-01-01   # backfill; one call per symbol (<=1000 bars)
+    python run.py export [--out-dir DIR]     # trading-board JSON to S3 (see export.py)
 
 The universe is every ordinary share in ssi_securities plus the indices in
 transform.INDICES. A ten-day window on every run, not one day: a missed run,
@@ -123,7 +124,8 @@ def main(argv: list[str] | None = None) -> int:
     from ssi import SsiClient
 
     p = argparse.ArgumentParser()
-    p.add_argument("what", choices=["securities", "ohlcv"])
+    p.add_argument("what", choices=["securities", "ohlcv", "export"])
+    p.add_argument("--out-dir", help="export: write files here instead of S3")
     p.add_argument("--days", type=int, default=10)
     p.add_argument("--since", type=date.fromisoformat)
     p.add_argument("--symbols", help="comma-separated; default: the whole universe")
@@ -135,6 +137,12 @@ def main(argv: list[str] | None = None) -> int:
                            os.environ.get("CLICKHOUSE_PASSWORD", ""),
                            os.environ.get("CLICKHOUSE_DB", "default"),
                            int(os.environ.get("CLICKHOUSE_PORT", "8123")))
+    if args.what == "export":
+        import export
+
+        export.run(store, export.sink_from_env(args.out_dir), _now())
+        return 0
+
     api = SsiClient(os.environ["SSI_API_KEY"], os.environ["SSI_API_SECRET"])
     store.ensure_tables()
     today = datetime.now(ICT).date()
