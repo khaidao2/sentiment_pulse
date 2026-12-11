@@ -113,3 +113,14 @@ def test_aliases_fall_back_to_the_seed_before_dag2_has_run():
     assert len(cold) == len(ALIASES)
     assert {a.symbol for a in warm} - {a.symbol for a in cold} == {"BSR"}
     assert any(a.alias_norm == "lọc hóa dầu bình sơn" for a in warm)
+
+
+def test_processed_at_is_ict_wall_time():
+    # news_entity_* columns are DateTime64(3, 'Asia/Ho_Chi_Minh'): a naive
+    # string is read as ICT, so it must be ICT, not UTC.
+    from datetime import UTC, datetime, timedelta
+
+    import run as job
+    stamped = datetime.strptime(job._now(), "%Y-%m-%d %H:%M:%S.%f")
+    ict_now = datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=7)
+    assert abs((stamped - ict_now).total_seconds()) < 5
