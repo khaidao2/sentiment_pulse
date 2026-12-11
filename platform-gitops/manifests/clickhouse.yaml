@@ -51,17 +51,42 @@ spec:
               cpu: 100m
               memory: 1Gi
             # 1Gi was OOMKilled (exit 137) repeatedly — ClickHouse idle RSS +
-            # caches exceed 1Gi. 24.3 is cgroup-aware and self-caps to the limit.
+            # caches exceed 1Gi. It does NOT self-cap to this limit: measured
+            # 2026-12-11, max_server_memory_usage was 22.4 GB (the host's RAM), so
+            # a heavy query was OOM-killed with the pod instead of refused. The
+            # config.d file below caps the server at 80% of this limit.
             limits:
               cpu: 1000m
               memory: 2Gi
           volumeMounts:
             - name: clickhouse-storage
               mountPath: /var/lib/clickhouse
+            - name: clickhouse-config
+              mountPath: /etc/clickhouse-server/config.d/memory.xml
+              subPath: memory.xml
+              readOnly: true
       volumes:
         - name: clickhouse-storage
           persistentVolumeClaim:
             claimName: clickhouse-pvc
+        - name: clickhouse-config
+          configMap:
+            name: clickhouse-config
+---
+# Server-wide memory cap. Keep max_server_memory_usage at ~80% of the container
+# limit above: over it, ClickHouse refuses the query (MEMORY_LIMIT_EXCEEDED) and
+# keeps serving; without it the kernel kills the whole server (two outages on
+# 2026-12-11 from one dbt model).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: clickhouse-config
+  namespace: database
+data:
+  memory.xml: |
+    <clickhouse>
+        <max_server_memory_usage>1717986918</max_server_memory_usage>
+    </clickhouse>
 ---
 apiVersion: v1
 kind: Service
