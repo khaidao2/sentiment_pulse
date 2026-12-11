@@ -11,6 +11,14 @@ how each is talked about. So:
     otherwise the sentence around the mention, so every row can be audited
     against the archived text.
 
+v2 (2026-12-11), after an audit of 100 articles found the model dropped most
+tickers of a market wrap: the article goes to the model in parts of at most
+MAX_CHARS, each part listing only its own candidates, so nothing past the first
+4,000 characters is lost; the prompt asks for every candidate a part names,
+price-move lists included; and the cap on unconfirmed candidates is gone, as a
+part bounds them. Outcome counts the guard's certain candidates and how many
+got a row, which the job gates on (run.py MIN_RECALL).
+
 Pure: the model is any `Complete` callable. No HTTP, no ClickHouse.
 """
 
@@ -39,14 +47,14 @@ Complete = Callable[[str, str], str]
 
 #: Prompt contract version. Part of model_version, so a prompt change is a new
 #: model_version and old rows stay comparable rather than silently mixed.
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"
 
-#: Bound on the text sent to a CPU model. Lead paragraphs carry the entities in
-#: Vietnamese financial news; the tail is boilerplate and related-article lists.
+#: Bound on the text of one model call. A longer article is sent in parts.
 MAX_CHARS = 4000
 
-#: Bound on UNCONFIRMED candidates listed in one prompt.
-MAX_UNCONFIRMED = 25
+#: Bound on the parts of one article: 16,000 characters, past the longest of
+#: the 100 audited articles (11,289). The rest is boilerplate and link lists.
+MAX_PARTS = 4
 
 SYSTEM = f"""Bạn là chuyên gia phân tích tin tức tài chính Việt Nam.
 You read one Vietnamese financial news article and return JSON only:
@@ -55,9 +63,11 @@ You read one Vietnamese financial news article and return JSON only:
   "relevance": 0.0, "confidence": 0.0, "event_type": "...", "severity": "low|medium|high|critical"}}]}}
 
 Rules:
-- scope "stock": symbol MUST be copied from CANDIDATES. Include a candidate only if the
-  article really talks about that listed company. A candidate marked UNCONFIRMED may be an
-  ordinary word (CEO = job title, GAS = cooking gas): include it only if it is the company.
+- scope "stock": symbol MUST be copied from CANDIDATES. Return EVERY candidate that the
+  text names as a listed company, one entity each, including stocks named only in a list
+  of price moves ("GAS (+1.96%), QTP (+1%)"): give those a low relevance and the sentiment
+  of their own move. A candidate marked UNCONFIRMED may be an ordinary word (CEO = job
+  title, GAS = cooking gas): leave it out only when it is not the company.
 - scope "sector": symbol from {", ".join(SECTORS)}, only when the article discusses the
   whole industry.
 - scope "market": symbol "{MARKET_SYMBOL}", only for market-wide or macro news (SBV rates,
@@ -76,21 +86,44 @@ Rules:
 class Outcome:
     rows: list[EntityRow] = field(default_factory=list)
     dropped: Counter[str] = field(default_factory=Counter)
+    #: Distinct stocks the guard accepted on its own, and how many got a row:
+    #: the model's recall on candidates it had no reason to refuse.
+    n_accepted: int = 0
+    n_accepted_kept: int = 0
 
 
 def model_version(model: str) -> str:
     return f"llm-{model.replace(':', '-')}-{PROMPT_VERSION}"
 
 
-def user_prompt(text: str, accepted: list[Mention], pending: list[Mention]) -> str:
+def user_prompt(text: str, accepted: list[Mention], pending: list[Mention],
+                part: int = 1, parts: int = 1) -> str:
     lines = [f"- {m.symbol} (\"{m.span}\")" for m in _first_per_symbol(accepted)]
     unconfirmed = [m for m in _first_per_symbol(pending)
                    if m.symbol not in {a.symbol for a in accepted}]
-    # With SSI's ~1,500 codes a market wrap can hold dozens of bare tickers;
-    # the first MAX_UNCONFIRMED in reading order keep the prompt bounded.
-    lines += [f"- {m.symbol} (\"{m.span}\") UNCONFIRMED" for m in unconfirmed[:MAX_UNCONFIRMED]]
+    lines += [f"- {m.symbol} (\"{m.span}\") UNCONFIRMED" for m in unconfirmed]
+    head = "ARTICLE:" if parts == 1 else f"ARTICLE, part {part} of {parts}:"
     return ("CANDIDATES:\n" + ("\n".join(lines) or "(none)")
-            + "\n\nARTICLE:\n" + text[:MAX_CHARS])
+            + f"\n\n{head}\n" + text[:MAX_CHARS])
+
+
+_BREAK = re.compile(r"\n|(?<=[.!?…])\s")
+
+
+def split_parts(text: str, size: int = MAX_CHARS, limit: int = MAX_PARTS) -> list[tuple[int, int]]:
+    """(start, end) of consecutive parts of at most `size` characters, cut after
+    the last line or sentence end inside each, so a mention is never split."""
+    parts: list[tuple[int, int]] = []
+    start = 0
+    while start < len(text) and len(parts) < limit:
+        end = min(start + size, len(text))
+        if end < len(text):
+            cuts = [m.end() for m in _BREAK.finditer(text, start + size // 2, end)]
+            if cuts:
+                end = cuts[-1]
+        parts.append((start, end))
+        start = end
+    return parts
 
 
 def parse_reply(content: str) -> list[dict]:
@@ -135,33 +168,51 @@ def extract(*, content_hash: str, article_id: str, title: str | None, body: str 
     text = article_text(title, body)
     res = resolve(text, aliases, published)
     accepted, pending = list(res.accepted), list(res.needs_confirmation)
-    reply = complete(SYSTEM, user_prompt(text, accepted, pending))
-
-    first_accepted = {m.symbol: m for m in reversed(accepted)}
-    first_pending = {m.symbol: m for m in reversed(pending)}
+    spans = split_parts(text)
     out = Outcome()
-    seen: set[tuple[str, str]] = set()
-    for raw in parse_reply(reply):
-        try:
-            e = LlmEntity.model_validate(raw)
-        except ValidationError:
-            out.dropped["invalid"] += 1
-            continue
-        if (e.scope, e.symbol) in seen:
-            out.dropped["duplicate"] += 1
-            continue
 
-        if e.scope == "stock":
-            if e.symbol in first_accepted:
-                m = first_accepted[e.symbol]
-                resolution = m.reason
-            elif e.symbol in first_pending:
-                m = first_pending[e.symbol]
-                resolution = "llm_confirmed"
-            else:
-                out.dropped["not_a_candidate"] += 1
+    # (scope, symbol) -> (entity, the part's first accepted / pending mention)
+    best: dict[tuple[str, str], tuple[LlmEntity, Mention | None, bool]] = {}
+    for n, (lo, hi) in enumerate(spans, 1):
+        part_acc = [m for m in accepted if lo <= m.start < hi]
+        part_pend = [m for m in pending if lo <= m.start < hi]
+        # Later parts are asked only about their own stocks; sector and market
+        # news is judged from the lead, as in v1.
+        if n > 1 and not part_acc and not part_pend:
+            continue
+        reply = complete(SYSTEM, user_prompt(text[lo:hi], part_acc, part_pend, n, len(spans)))
+        first_acc = {m.symbol: m for m in reversed(part_acc)}
+        first_pend = {m.symbol: m for m in reversed(part_pend)}
+        seen: set[tuple[str, str]] = set()
+        for raw in parse_reply(reply):
+            try:
+                e = LlmEntity.model_validate(raw)
+            except ValidationError:
+                out.dropped["invalid"] += 1
                 continue
+            key = (e.scope, e.symbol)
+            if key in seen:
+                out.dropped["duplicate"] += 1
+                continue
+            seen.add(key)
+            m, is_accepted = None, False
+            if e.scope == "stock":
+                if e.symbol in first_acc:
+                    m, is_accepted = first_acc[e.symbol], True
+                elif e.symbol in first_pend:
+                    m = first_pend[e.symbol]
+                else:
+                    out.dropped["not_a_candidate"] += 1
+                    continue
+            # One row per entity and article: the part that found it most
+            # relevant speaks for it; on a tie, the earlier part.
+            if key not in best or e.relevance > best[key][0].relevance:
+                best[key] = (e, m, is_accepted)
+
+    for e, m, is_accepted in best.values():
+        if m is not None:
             span, start, end = m.span, m.start, m.end
+            resolution = m.reason if is_accepted else "llm_confirmed"
         else:
             # Sector and market rows have no ticker mention: ground them on the
             # quoted evidence, and refuse them when the quote is not in the text.
@@ -173,7 +224,6 @@ def extract(*, content_hash: str, article_id: str, title: str | None, body: str 
             span, end, resolution = quote, start + len(quote), e.scope
 
         pos, neg, neu, polarity = normalise_scores(e)
-        seen.add((e.scope, e.symbol))
         out.rows.append(EntityRow(
             content_hash=content_hash, article_id=article_id,
             model_version=model_version(model), scope=e.scope, symbol=e.symbol,
@@ -183,4 +233,9 @@ def extract(*, content_hash: str, article_id: str, title: str | None, body: str 
             relevance=e.relevance, confidence=e.confidence,
             event_type=e.event_type, severity=e.severity, resolution=resolution,
         ))
+
+    covered = spans[-1][1] if spans else 0
+    certain = {m.symbol for m in accepted if m.start < covered}
+    out.n_accepted = len(certain)
+    out.n_accepted_kept = len(certain & {r.symbol for r in out.rows if r.scope == "stock"})
     return out

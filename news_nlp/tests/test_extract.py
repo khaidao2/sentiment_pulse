@@ -161,7 +161,7 @@ def test_prompt_lists_each_symbol_once_and_truncates():
 
 
 def test_model_version_records_model_and_prompt():
-    assert model_version("qwen2.5:7b-instruct") == "llm-qwen2.5-7b-instruct-v1"
+    assert model_version("qwen2.5:7b-instruct") == "llm-qwen2.5-7b-instruct-v2"
 
 
 def test_sentence_around():
@@ -169,11 +169,52 @@ def test_sentence_around():
     assert sentence_around(t, t.index("ba"), t.index("ba") + 2) == "Hai ba bốn."
 
 
-def test_prompt_caps_unconfirmed_candidates():
+def test_prompt_lists_every_unconfirmed_candidate():
     from aliases import Mention
-    from extract import MAX_UNCONFIRMED
     pending = [Mention(f"A{i:02d}", "SECTOR:OTHER", f"A{i:02d}", i * 5, i * 5 + 3, "ticker", "unconfirmed")
                for i in range(40)]
     p = user_prompt("x", [], pending)
-    assert p.count("UNCONFIRMED") == MAX_UNCONFIRMED
-    assert "A00" in p and "A39" not in p
+    assert p.count("UNCONFIRMED") == 40
+
+
+# --- v2: long articles in parts, recall counted ---------------------------------
+
+def test_split_parts_cuts_at_sentence_ends_and_covers_the_text():
+    from extract import split_parts
+    text = ("Câu một dài vừa phải. " * 400).strip()
+    parts = split_parts(text)
+    assert parts[0][0] == 0 and all(b == c for (_, b), (c, _) in zip(parts, parts[1:], strict=False))
+    assert all(hi - lo <= 4000 for lo, hi in parts)
+    assert all(text[hi - 1] in ". " for _, hi in parts[:-1])
+    assert parts[-1][1] == len(text)
+
+
+def test_split_parts_stops_at_max_parts():
+    from extract import MAX_PARTS, split_parts
+    assert len(split_parts("x. " * 20_000)) == MAX_PARTS
+
+
+def test_stock_past_the_first_part_gets_its_own_call():
+    filler = "Thị trường đi ngang trong phiên sáng nay. " * 120   # ~5,000 characters
+    prompts: list[str] = []
+    out = run("VCB tăng", filler + "Cuối phiên, HPG giảm mạnh.",
+              scripted(ent(symbol="VCB"), ent(symbol="HPG", relevance=0.3), prompts=prompts))
+    assert len(prompts) == 2
+    assert "- VCB" in prompts[0] and "- HPG" not in prompts[0]
+    assert "- HPG" in prompts[1] and "part 2 of 2" in prompts[1]
+    assert {r.symbol for r in out.rows} == {"VCB", "HPG"}
+    hpg = next(r for r in out.rows if r.symbol == "HPG")
+    assert hpg.span_start > 4000
+    assert out.n_accepted == out.n_accepted_kept == 2
+
+
+def test_later_part_without_candidates_is_not_sent():
+    filler = "Thị trường đi ngang trong phiên sáng nay. " * 120
+    prompts: list[str] = []
+    run("VCB tăng", filler, scripted(ent(symbol="VCB"), prompts=prompts))
+    assert len(prompts) == 1
+
+
+def test_recall_counts_accepted_stocks_without_a_row():
+    out = run("VCB và HPG cùng tăng", "", scripted(ent(symbol="VCB")))
+    assert (out.n_accepted, out.n_accepted_kept) == (2, 1)
