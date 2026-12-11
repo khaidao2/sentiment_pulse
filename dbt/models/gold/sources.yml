@@ -1,0 +1,13 @@
+version: 2
+
+# Tables written by Python jobs, not by dbt. dbt reads them; it never builds them.
+sources:
+  - name: market
+    schema: default
+    tables:
+      - name: ohlcv_daily          # market_data/run.py ohlcv  (DAG 2 ssi_ohlcv_sync)
+      - name: ssi_securities       # market_data/run.py securities
+  - name: nlp
+    schema: default
+    tables:
+      - name: news_entity_sentiment  # news_nlp/run.py  (DAG 3 news_entity_sentiment)
