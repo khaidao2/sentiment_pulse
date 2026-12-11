@@ -82,9 +82,10 @@ def test_bare_ambiguous_ticker_waits_for_confirmation(aliases):
 def test_job_title_is_not_ceo_group(aliases):
     text = "CEO của Vingroup cho biết doanh thu quý 3 tăng"
     assert _accepted(text, aliases) == {"VIC": "name"}
-    # CEO is in ACRONYMS: all 30 bare hits in the first 314 articles were the
-    # job title, so it is not even offered to the model.
-    assert _pending(text, aliases) == set()
+    # Held for the model, not dropped: in the first 229 labelled articles the
+    # model turned down every job-title CEO and confirmed the one real ticker
+    # ("CEO, IDC và MBS ghi nhận giá trị mua ròng").
+    assert _pending(text, aliases) == {"CEO"}
     assert _accepted("Cổ phiếu CEO tăng trần", aliases) == {"CEO": "financial_syntax"}
 
 

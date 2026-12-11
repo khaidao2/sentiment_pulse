@@ -177,7 +177,7 @@ _WORD = re.compile(r"\w+")
 ACRONYMS = frozenset({
     "USD", "VND", "EUR", "JPY", "CNY", "HCM", "CPI", "GDP", "FDI", "IPO", "ETF", "PMI",
     "OTC", "EPS", "ROE", "ROA", "NIM", "LDR", "IMF", "FED", "SBV", "EVN", "PVN", "TKV",
-    "CEO", "CFO", "API", "ESG", "BOT", "BCT", "CAR",
+    "CFO", "API", "ESG", "BOT", "BCT", "CAR",
 })
 
 

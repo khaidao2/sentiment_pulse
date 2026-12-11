@@ -93,15 +93,19 @@ def sync_ohlcv(api: Api, store: Store, symbols: list[str], start: date,
                 data = api.get("data/ohlc", symbol=sym, timeFrame="1d", pageSize=PAGE,
                                pageIndex=page, **{"from": ssi_day(start),
                                                   "to": ssi_day(end, end=True)})
+                if not isinstance(data, list):
+                    raise TypeError(f"expected a list of bars, got {type(data).__name__}")
                 bars.extend(data)
                 if len(data) < PAGE:
                     break
                 page += 1
+            # Parsing is inside the isolation too: one malformed reply must cost
+            # one symbol, not the run (UPCOMINDEX did, on the first backfill).
+            rows = [r for r in (bar_row(b, now) for b in bars) if r is not None]
         except Exception as exc:  # noqa: BLE001 - per-symbol isolation is the point
             stats["failed"] += 1
             log.warning("%s failed: %s", sym, exc)
             continue
-        rows = [r for r in (bar_row(b, now) for b in bars) if r is not None]
         good = [r for r in rows if sane(r)]
         stats["rejected"] += len(bars) - len(good)
         store.insert("ohlcv_daily", good)

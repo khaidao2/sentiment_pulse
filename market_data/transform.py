@@ -10,7 +10,9 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from datetime import date, datetime
 
-INDICES = ("VNINDEX", "VN30", "HNXINDEX", "HNX30", "UPCOMINDEX")
+# SSI's own index codes. The UPCoM index is HNXUPCOMINDEX: "UPCOMINDEX" and
+# "UPINDEX" answer 204 No Content.
+INDICES = ("VNINDEX", "VN30", "VN100", "HNXINDEX", "HNX30", "HNXUPCOMINDEX")
 MEMBER_INDICES = ("VN30", "HNX30")
 
 
