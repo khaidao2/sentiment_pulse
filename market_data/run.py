@@ -124,13 +124,26 @@ def main(argv: list[str] | None = None) -> int:
     from ssi import SsiClient
 
     p = argparse.ArgumentParser()
-    p.add_argument("what", choices=["securities", "ohlcv", "export"])
-    p.add_argument("--out-dir", help="export: write files here instead of S3")
+    p.add_argument("what", choices=["securities", "ohlcv", "export", "live"])
+    p.add_argument("--out-dir", help="export/live: write files here instead of S3")
     p.add_argument("--days", type=int, default=10)
     p.add_argument("--since", type=date.fromisoformat)
     p.add_argument("--symbols", help="comma-separated; default: the whole universe")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+    if args.what == "live":
+        # Needs SSI and S3 only: the official bar still comes from DAG 2.
+        import asyncio
+
+        import export
+        import live
+
+        api = SsiClient(os.environ["SSI_API_KEY"], os.environ["SSI_API_SECRET"])
+        sink = export.sink_from_env(args.out_dir, cache_control=live.CACHE_CONTROL)
+        stats = asyncio.run(live.run(sink, api.token, lambda: datetime.now(ICT)))
+        log.info("live %s", stats)
+        return 0
 
     store = ClickHouseHttp(os.environ["CLICKHOUSE_HOST"],
                            os.environ.get("CLICKHOUSE_USER", "clickhouse"),
