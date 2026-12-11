@@ -20,6 +20,12 @@ metadata:
     app: clickhouse
 spec:
   replicas: 1
+  # One writer on a ReadWriteOnce volume. RollingUpdate starts the new pod while
+  # the old one still holds /var/lib/clickhouse/status, so the new one exits 76
+  # (CANNOT_OPEN_FILE) and crash-loops until the old one is gone: 3 restarts and
+  # about a minute down on the 2026-12-11 rollout. Recreate stops the old first.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: clickhouse
