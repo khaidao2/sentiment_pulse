@@ -2,9 +2,9 @@
 # (PhoBERT vs the LLM labeller) and Phase 5 (LightGBM walk-forward).
 #
 # SQLite and artifacts share one volume, so MLflow holds no platform credential
-# (the shared MinIO has only a root identity). The server has no login and no
-# public hostname: the namespace's network policy admits only Airflow on 5000.
-# From a workstation: kubectl -n mlops port-forward svc/mlflow 5000:5000.
+# (the shared MinIO has only a root identity). The server has no login: inside
+# the cluster the namespace's network policy admits only Airflow on 5000, and
+# mlflow.sentpul.click reaches it only through oauth2-proxy-mlflow.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -57,7 +57,8 @@ spec:
             - --backend-store-uri=sqlite:////mlflow/mlflow.db
             - --artifacts-destination=/mlflow/artifacts
             - --serve-artifacts
-            - --allowed-hosts=mlflow.mlops.svc.cluster.local:5000,mlflow.mlops.svc:5000,mlflow:5000,localhost:5000
+            - --allowed-hosts=mlflow.mlops.svc.cluster.local:5000,mlflow.mlops.svc:5000,mlflow:5000,localhost:5000,mlflow.sentpul.click
+            - --cors-allowed-origins=https://mlflow.sentpul.click
           env:
             - name: HOME
               value: /tmp
@@ -120,3 +121,27 @@ spec:
     - name: http
       port: 5000
       targetPort: http
+---
+# The only path in from the public tunnel, and only to the login proxy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-cloudflared-to-oauth2-proxy
+  namespace: mlops
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: oauth2-proxy
+      app.kubernetes.io/instance: oauth2-proxy-mlflow
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app: cloudflared
+      ports:
+        - protocol: TCP
+          port: 4180
