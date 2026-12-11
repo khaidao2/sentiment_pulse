@@ -34,7 +34,7 @@ import os
 import sys
 import time
 import urllib.error
-from datetime import UTC, date, datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Protocol
 
 from aliases import Alias, aliases_from_rows, aliases_from_ssi
@@ -82,8 +82,14 @@ def _day(article: dict) -> date:
     return date.fromisoformat(str(stamp)[:10])
 
 
+#: The columns are DateTime64(3, 'Asia/Ho_Chi_Minh') and a naive string is read in
+#: the column's zone, so the stamp is ICT wall time (UTC+7, no DST); a UTC
+#: string here stored every processed_at 7 hours early.
+ICT = timezone(timedelta(hours=7))
+
+
 def _now() -> str:
-    return datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+    return datetime.now(ICT).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
 
 
 def process(store: Store, aliases: list[Alias], complete: Complete, model: str, *,
