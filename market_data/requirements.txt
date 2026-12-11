@@ -1,3 +1,5 @@
 # DAG 2 runner: SSI and ClickHouse are both reached over HTTP with urllib.
 # boto3 is for `run.py export` only: S3 PutObject needs SigV4 signing.
 boto3==1.44.23
+# websockets is for `run.py live` only: the SSI trade stream.
+websockets==17.4

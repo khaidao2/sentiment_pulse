@@ -1,0 +1,25 @@
+# market_data `run.py live`: near-real-time candles for the stock-tv board.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ssi-live
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: 'https://github.com/khaidao2/sentiment_pulse'
+    targetRevision: HEAD
+    path: platform-gitops/manifests
+    directory:
+      include: 'ssi-live-cronjob.yaml'
+  destination:
+    server: 'https://kubernetes.default.svc'
+    namespace: airflow
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

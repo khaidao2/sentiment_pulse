@@ -1,0 +1,46 @@
+# Near-real-time prices for the stock-tv board: market_data `run.py live`
+# streams SSI trades (data-only token, no OTP) and writes today's candle for
+# every symbol to s3://<app bucket>/ohlcv/1d/live.json every 15 s.
+# It starts before the 09:00 open and exits by itself at 15:05; the deadline
+# is the backstop. The official daily bar still comes from DAG 2 at 15:10.
+# In the airflow namespace for its two secrets (SSI key, PutObject-only key).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ssi-live
+  namespace: airflow
+spec:
+  schedule: "50 8 * * 1-5"
+  timeZone: "Asia/Ho_Chi_Minh"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 6
+      activeDeadlineSeconds: 23400      # 6.5 h: past 15:05 even if started late
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: live
+              image: ghcr.io/khaidao2/sentiment-pulse-market-data:latest
+              imagePullPolicy: Always
+              command: ["python", "run.py", "live"]
+              env:
+                - name: SSI_API_KEY
+                  valueFrom: {secretKeyRef: {name: ssi-api-credentials, key: api_key}}
+                - name: SSI_API_SECRET
+                  valueFrom: {secretKeyRef: {name: ssi-api-credentials, key: api_secret}}
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom: {secretKeyRef: {name: stock-tv-publisher-credentials, key: access_key_id}}
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom: {secretKeyRef: {name: stock-tv-publisher-credentials, key: secret_access_key}}
+                - name: STOCK_TV_BUCKET
+                  valueFrom: {secretKeyRef: {name: stock-tv-publisher-credentials, key: bucket}}
+                - name: AWS_REGION
+                  valueFrom: {secretKeyRef: {name: stock-tv-publisher-credentials, key: region}}
+              resources:
+                requests: {cpu: 50m, memory: 128Mi}
+                limits: {cpu: 500m, memory: 256Mi}

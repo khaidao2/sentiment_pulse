@@ -51,6 +51,10 @@ class SsiClient:
         self._token = token
         return token
 
+    def token(self) -> str:
+        """A fresh data-only access token (also what the trade stream accepts)."""
+        return self._auth()
+
     def get(self, path: str, **params: Any) -> Any:
         """GET /<path>; returns the `data` member when the reply wraps one."""
         url = f"{self.base}/{path.lstrip('/')}?{urllib.parse.urlencode(params)}"

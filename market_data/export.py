@@ -146,7 +146,9 @@ class DirSink:
 class S3Sink:
     """PutObject only: the publisher IAM user can do nothing else."""
 
-    def __init__(self, bucket: str, region: str, client=None):
+    def __init__(self, bucket: str, region: str, client=None,
+                 cache_control: str = CACHE_CONTROL):
+        self.cache_control = cache_control
         if client is None:
             import boto3  # only the S3 path needs it
 
@@ -155,16 +157,17 @@ class S3Sink:
 
     def put(self, key: str, body: bytes) -> None:
         self.client.put_object(Bucket=self.bucket, Key=key, Body=body,
-                               ContentType="application/json", CacheControl=CACHE_CONTROL)
+                               ContentType="application/json", CacheControl=self.cache_control)
 
 
-def sink_from_env(out_dir: str | None) -> Sink:
+def sink_from_env(out_dir: str | None, cache_control: str = CACHE_CONTROL) -> Sink:
     if out_dir:
         return DirSink(out_dir)
     bucket = os.environ.get("STOCK_TV_BUCKET")
     if not bucket:
         raise SystemExit("export: set --out-dir or STOCK_TV_BUCKET (plus AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY)")
-    return S3Sink(bucket, os.environ.get("AWS_REGION", "ap-southeast-1"))
+    return S3Sink(bucket, os.environ.get("AWS_REGION", "ap-southeast-1"),
+                  cache_control=cache_control)
 
 
 def run(store: Store, sink: Sink, updated: datetime) -> dict[str, int]:
