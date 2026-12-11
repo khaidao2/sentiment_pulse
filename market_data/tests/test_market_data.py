@@ -200,3 +200,67 @@ def test_a_malformed_reply_costs_one_symbol_not_the_run():
 def test_index_codes_are_the_ones_ssi_serves():
     from transform import INDICES
     assert "HNXUPCOMINDEX" in INDICES and "UPCOMINDEX" not in INDICES
+
+
+# --- trading-board export -----------------------------------------------------
+
+class BoardStore:
+    def rows(self, sql):
+        if "from ohlcv_daily" in sql:
+            return [
+                {"symbol": "HPG", "bars": [["2026-12-09", "26000", 26500, 25900, 26200, "100"],
+                                          ["2026-12-10", 26200, 26600, 26100, 26460.5, "200"]]},
+                {"symbol": "VNINDEX", "bars": [["2026-12-10", 1670, 1675, 1660, 1672.03, "0"]]},
+                {"symbol": "OLD", "bars": [["2026-12-10", 1, 1, 1, 1, "1"]]},
+            ]
+        if "from features_daily" in sql:
+            # 2026-12-11 has no bar yet: the chart cannot anchor a marker to it.
+            return [{"symbol": "HPG", "news": [["2026-12-10", "3", 0.6, 0.1], ["2026-12-11", "1", 0.2, 0.7]]}]
+        if "from (select symbol" in sql:
+            return [{"symbol": "HPG", "name": "Hòa Phát", "board": "HOSE", "sector": "SECTOR:STEEL"}]
+        raise AssertionError(sql)
+
+
+def test_export_documents_follow_the_page_contract():
+    import export
+
+    docs = export.build(BoardStore(), datetime(2026, 12, 11, 15, 45))
+    assert set(docs) == {"ohlcv/1d/HPG.json", "ohlcv/1d/VNINDEX.json", "ohlcv/1d/index.json"}
+    hpg = docs["ohlcv/1d/HPG.json"]
+    assert hpg["bars"][0] == ["2026-12-09", 26000, 26500, 25900, 26200, 100]
+    assert hpg["bars"][1][4] == 26460.5
+    assert hpg["news"] == [["2026-12-10", 3, 0.6, 0.1]]
+    idx = docs["ohlcv/1d/index.json"]["symbols"]
+    assert [x["s"] for x in idx] == ["VNINDEX", "HPG"]  # indices first
+    assert idx[1] == {"s": "HPG", "n": "Hòa Phát", "sec": "SECTOR:STEEL", "b": "HOSE",
+                      "c": 26460.5, "d": 0.99}
+    assert idx[0]["b"] == "INDEX" and idx[0]["d"] is None
+
+
+def test_export_publishes_index_last():
+    import export
+
+    order = []
+
+    class Sink:
+        def put(self, key, body):
+            order.append(key)
+            json.loads(body)
+
+    docs = export.build(BoardStore(), datetime(2026, 12, 11))
+    assert export.publish(docs, Sink(), workers=4) == 3
+    assert order[-1] == "ohlcv/1d/index.json"
+
+
+def test_s3_sink_sets_type_and_cache():
+    import export
+
+    calls = []
+
+    class Client:
+        def put_object(self, **kw):
+            calls.append(kw)
+
+    export.S3Sink("b", "ap-southeast-1", client=Client()).put("ohlcv/1d/HPG.json", b"{}")
+    assert calls == [{"Bucket": "b", "Key": "ohlcv/1d/HPG.json", "Body": b"{}",
+                      "ContentType": "application/json", "CacheControl": "public, max-age=300"}]

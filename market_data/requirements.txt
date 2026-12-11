@@ -1,2 +1,3 @@
 # DAG 2 runner: SSI and ClickHouse are both reached over HTTP with urllib.
-# No third-party runtime dependency.
+# boto3 is for `run.py export` only: S3 PutObject needs SigV4 signing.
+boto3==1.44.23
