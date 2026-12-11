@@ -71,5 +71,10 @@ class SsiClient:
                     self._sleep(2 ** attempt)
                     continue
                 raise SsiError(f"GET {path} -> HTTP {e.code}: {e.read()[:200]!r}") from e
+            if isinstance(d, dict) and str(d.get("code")) == "204":
+                # "No Content": an unknown symbol or an empty window. SSI sends
+                # {"code": 204, "msg": ...} with no `data`; returning the dict
+                # made callers iterate over its keys.
+                return []
             return d.get("data", d) if isinstance(d, dict) else d
         raise SsiError(f"GET {path}: retries exhausted")  # pragma: no cover

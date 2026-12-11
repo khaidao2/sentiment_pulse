@@ -177,3 +177,26 @@ def test_pure_modules_do_no_io_and_image_ships_every_module():
     copy = next(line for line in (PKG / "Dockerfile").read_text().splitlines()
                 if line.startswith("COPY ") and ".py" in line)
     assert {p.name for p in PKG.glob("*.py")} <= set(copy.split()[1:-1])
+
+
+def test_no_content_is_an_empty_list():
+    assert ScriptedClient([{"code": 204, "msg": "No Content"}]).get("data/ohlc") == []
+
+
+def test_a_malformed_reply_costs_one_symbol_not_the_run():
+    class OddApi(FakeApi):
+        def get(self, path, **q):
+            if q.get("symbol") == "ODD":
+                return {"code": 200, "msg": "unexpected"}
+            if q.get("symbol") == "BAD":
+                return [{"symbol": "BAD", "close": "1", "tradingDate": "not a date"}]
+            return super().get(path, **q)
+
+    stats = run.sync_ohlcv(OddApi(), FakeStore(), ["ODD", "BAD", "HPG"], date(2026, 12, 1),
+                           date(2026, 12, 10))
+    assert (stats["ok"], stats["failed"]) == (1, 2)
+
+
+def test_index_codes_are_the_ones_ssi_serves():
+    from transform import INDICES
+    assert "HNXUPCOMINDEX" in INDICES and "UPCOMINDEX" not in INDICES
