@@ -45,6 +45,9 @@ PROMPT_VERSION = "v1"
 #: Vietnamese financial news; the tail is boilerplate and related-article lists.
 MAX_CHARS = 4000
 
+#: Bound on UNCONFIRMED candidates listed in one prompt.
+MAX_UNCONFIRMED = 25
+
 SYSTEM = f"""Bạn là chuyên gia phân tích tin tức tài chính Việt Nam.
 You read one Vietnamese financial news article and return JSON only:
 {{"entities": [{{"scope": "stock|sector|market", "symbol": "...", "entity_span": "...",
@@ -81,8 +84,11 @@ def model_version(model: str) -> str:
 
 def user_prompt(text: str, accepted: list[Mention], pending: list[Mention]) -> str:
     lines = [f"- {m.symbol} (\"{m.span}\")" for m in _first_per_symbol(accepted)]
-    lines += [f"- {m.symbol} (\"{m.span}\") UNCONFIRMED" for m in _first_per_symbol(pending)
-              if m.symbol not in {a.symbol for a in accepted}]
+    unconfirmed = [m for m in _first_per_symbol(pending)
+                   if m.symbol not in {a.symbol for a in accepted}]
+    # With SSI's ~1,500 codes a market wrap can hold dozens of bare tickers;
+    # the first MAX_UNCONFIRMED in reading order keep the prompt bounded.
+    lines += [f"- {m.symbol} (\"{m.span}\") UNCONFIRMED" for m in unconfirmed[:MAX_UNCONFIRMED]]
     return ("CANDIDATES:\n" + ("\n".join(lines) or "(none)")
             + "\n\nARTICLE:\n" + text[:MAX_CHARS])
 

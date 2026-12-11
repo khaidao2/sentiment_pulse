@@ -92,6 +92,8 @@ jobs:
             install: pip install -r reverse_etl/requirements.txt pytest
           - suite: news_nlp
             install: pip install -r news_nlp/requirements.txt pytest
+          - suite: market_data
+            install: pip install -r market_data/requirements.txt pytest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

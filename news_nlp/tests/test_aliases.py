@@ -82,7 +82,18 @@ def test_bare_ambiguous_ticker_waits_for_confirmation(aliases):
 def test_job_title_is_not_ceo_group(aliases):
     text = "CEO của Vingroup cho biết doanh thu quý 3 tăng"
     assert _accepted(text, aliases) == {"VIC": "name"}
-    assert _pending(text, aliases) == {"CEO"}
+    # CEO is in ACRONYMS: all 30 bare hits in the first 314 articles were the
+    # job title, so it is not even offered to the model.
+    assert _pending(text, aliases) == set()
+    assert _accepted("Cổ phiếu CEO tăng trần", aliases) == {"CEO": "financial_syntax"}
+
+
+def test_acronym_in_parentheses_is_not_a_ticker():
+    acronym = Alias("cpi", "CPI", "SECTOR:OTHER", "ticker", True, date(2000, 1, 1), date(2099, 12, 31))
+    text = "Chỉ số giá tiêu dùng (CPI) tháng 11 tăng 0,3%"
+    assert resolve(text, [acronym], DAY).accepted == ()
+    assert resolve(text, [acronym], DAY).needs_confirmation == ()
+    assert resolve("mã CPI tăng trần", [acronym], DAY).symbols == {"CPI"}
 
 
 @pytest.mark.parametrize("text", [
@@ -111,7 +122,7 @@ def test_ticker_list_inherits_financial_syntax(aliases):
 
 
 def test_list_after_an_unanchored_ticker_does_not_spread(aliases):
-    assert _pending("Ông Nam, chủ tịch VCB, CEO cho biết", aliases) == {"CEO"}
+    assert _pending("Ông Nam, chủ tịch VCB, DIG cho biết", aliases) == {"DIG"}
 
 
 @pytest.mark.parametrize("text", ["VCBS khuyến nghị mua", "HPGX", "mãGAS"])
@@ -154,3 +165,38 @@ def test_fold_is_length_preserving():
 def test_fold_leaves_closed_syllables_alone():
     assert fold("Tập đoàn") == "Tập đoàn"
     assert fold("Hoà") == "Hòa"
+
+
+# --- SSI-generated aliases ---------------------------------------------------
+
+def _ssi(symbol, name, icb="8355"):
+    return {"symbol": symbol, "name_vi": name, "icb_code": icb,
+            "first_trading_date": None, "last_trading_date": None}
+
+
+def test_ssi_rows_extend_the_seed_without_overriding_it(aliases):
+    from aliases import aliases_from_ssi
+    rows = aliases_from_ssi(
+        [_ssi("GAS", "Tổng Công ty Khí Việt Nam - CTCP", "0573"),
+         _ssi("SSB", "Ngân hàng Thương mại Cổ phần Đông Nam Á"),
+         _ssi("NKG", "Công ty Cổ phần Thép Nam Kim", "1757"),
+         _ssi("A32", "Công ty Cổ phần 32", "3765"),
+         _ssi("BSR", "Công ty Cổ phần Lọc hóa dầu Bình Sơn", "0533")],
+        vn30=["GAS", "SSB", "BSR"], seed=aliases)
+    by = {(a.alias_norm, a.symbol): a for a in rows}
+    assert by[("gas", "GAS")].requires_context, "the seed's ambiguity flag survives VN30 membership"
+    assert not by[("bsr", "BSR")].requires_context, "a VN30 ticker the seed lacks is unambiguous"
+    assert by[("nkg", "NKG")].requires_context, "outside VN30 a bare code needs context"
+    assert by[("nkg", "NKG")].sector_code == "SECTOR:STEEL"
+    assert ("thép nam kim", "NKG") in by
+    assert ("ngân hàng đông nam á", "SSB") in by and ("đông nam á", "SSB") not in by
+    assert ("ngân hàng tmcp đông nam á", "SSB") in by
+    assert ("32", "A32") not in by, "fewer than three words left: no short name"
+    assert sum(1 for k in by if k == ("gas", "GAS")) == 1
+
+
+def test_southeast_asia_is_not_seabank(aliases):
+    from aliases import aliases_from_ssi
+    rows = aliases_from_ssi([_ssi("SSB", "Ngân hàng Thương mại Cổ phần Đông Nam Á")], ["SSB"], aliases)
+    assert resolve("Kinh tế Đông Nam Á tăng trưởng 5%", rows, DAY).symbols == frozenset()
+    assert resolve("Ngân hàng TMCP Đông Nam Á báo lãi", rows, DAY).symbols == {"SSB"}
