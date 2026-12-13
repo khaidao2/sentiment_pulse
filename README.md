@@ -31,6 +31,16 @@ sink is a small adapter behind a port; the real scaling limits are operational
 5. **MinIO → ClickHouse.** Parquet lands under `raw/<source>/dt=YYYY-MM-DD/…`.
    ClickHouse reads it with the `s3()` table function — MinIO is the raw landing
    zone (data lake), ClickHouse is the query layer.
+6. **Asset-triggered job chain (Airflow 3.1).** Each of the four job crawls
+   (`crawl_itviec`, `crawl_topcv`, `crawl_indeed`, `crawl_careerviet`) emits an
+   Airflow Asset (`sentpul://bronze/jobs/<source>`) configured via
+   `airflow.emits_asset` in its producer contract. `transform_itviec` uses
+   `AssetOrTimeSchedule` to run as soon as all four bronze assets update (with a
+   daily `08:00 UTC` cron fallback so a broken crawl cannot block the day),
+   waits 180s for the Kafka → MinIO sinks (`BATCH_MAX_SECONDS=60s`) to flush,
+   runs `dbt build`, and emits `sentpul://silver/jobs`. `reverse_etl_itviec`
+   subscribes directly to `sentpul://silver/jobs` so Postgres updates right
+   after `dbt build` succeeds.
 
 Delivery is **at-least-once**: the sink commits Kafka offsets only after a batch is
 durably written. A crash may re-deliver the last batch (duplicate Parquet rows) —

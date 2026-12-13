@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 
 from airflow import DAG
 from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
+from airflow.sdk import Asset
 from kubernetes.client import models as k8s
 
 default_args = {
@@ -74,4 +75,5 @@ with DAG(
             k8s.V1EnvVar(name="ATTEMPTS", value="3"),
             k8s.V1EnvVar(name="VND_PER_USD", value="25000"),
         ],
+        outlets=[Asset("sentpul://bronze/jobs/indeed")],
     )

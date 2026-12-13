@@ -46,7 +46,8 @@ crawler:
                          # when the rate moves — no code change needed.
 
 airflow:
-  schedule: "30 2 * * *"   # after itviec (02:00), before the transform window
+  schedule: "30 2 * * *"   # staggered after itviec (02:00); emits_asset feeds transform_itviec
+  emits_asset: sentpul://bronze/jobs/indeed
   namespace: airflow
   image: ghcr.io/khaidao2/sentiment-pulse-crawler:latest
   command: "cd /app && python -m api_crawler.jobs.indeed"

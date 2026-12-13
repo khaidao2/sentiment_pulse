@@ -35,6 +35,7 @@ crawler:
 
 airflow:
   schedule: "0 3 * * *"
+  emits_asset: sentpul://bronze/jobs/careerviet
   namespace: airflow
   image: ghcr.io/khaidao2/sentiment-pulse-crawler:latest
   command: "cd /app && python -m api_crawler.jobs.careerviet"

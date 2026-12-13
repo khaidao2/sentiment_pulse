@@ -29,6 +29,7 @@ crawler:
 
 airflow:
   schedule: "0 2 * * *"
+  emits_asset: sentpul://bronze/jobs/itviec
   namespace: airflow
   image: ghcr.io/khaidao2/sentiment-pulse-crawler:latest
   command: "cd /app && python -m api_crawler.jobs.itviec"

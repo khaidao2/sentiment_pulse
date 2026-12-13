@@ -52,6 +52,7 @@ def _producer_context(c: Contract) -> dict:
         "nodes": a.get("nodes") or [],
         "env": _producer_env(c),
         "env_from_secrets": a.get("env_from_secrets", []),
+        "emits_asset": c.emits_asset,
     }
 
 
