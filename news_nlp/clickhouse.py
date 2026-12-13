@@ -59,6 +59,8 @@ DDL = (
         attempts       UInt8,
         n_rows         UInt16,
         n_dropped      UInt16,
+        n_accepted     UInt16,
+        n_accepted_kept UInt16,
         error          String,
         seconds        Float32,
         processed_at   DateTime64(3, 'Asia/Ho_Chi_Minh')
@@ -66,6 +68,9 @@ DDL = (
     ENGINE = ReplacingMergeTree(processed_at)
     ORDER BY (model_version, content_hash)
     """,
+    # v2 recall counters, for a table created before them.
+    "ALTER TABLE news_entity_runs ADD COLUMN IF NOT EXISTS n_accepted UInt16 AFTER n_dropped",
+    "ALTER TABLE news_entity_runs ADD COLUMN IF NOT EXISTS n_accepted_kept UInt16 AFTER n_accepted",
 )
 
 

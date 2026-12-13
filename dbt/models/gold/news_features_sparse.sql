@@ -3,6 +3,9 @@
 -- no row here are quiet: features_daily reads them as 0, never forward-filled.
 --
 -- Rules (stock-getting-it design 5.1-5.3, 6.1):
+--   * Each article is read under the model_version that last labelled it
+--     successfully, so a new extractor takes over article by article while the
+--     old one still covers the backlog, and the two are never averaged.
 --   * avail_at = max(published_at, first_seen_at); a backfilled row uses
 --     published_at + 15 min. confidence >= var feature_confidence_min (0.5).
 --   * A syndicated story counts once: rows group by silver_news_clusters cluster
@@ -41,6 +44,12 @@ eligible as (
            coalesce(s.published_at, s.first_seen_at) + toIntervalMinute(15),
            greatest(coalesce(s.published_at, s.first_seen_at), s.first_seen_at)) as avail_at
     from {{ source('nlp', 'news_entity_sentiment') }} as s final
+    inner join (
+        select content_hash, argMax(model_version, processed_at) as model_version
+        from {{ source('nlp', 'news_entity_runs') }} final
+        where status = 'ok'
+        group by content_hash
+    ) as v on v.content_hash = s.content_hash and v.model_version = s.model_version
     left join {{ ref('silver_news_clusters') }} as c on c.content_hash = s.content_hash
     where s.confidence >= {{ conf_min }}
 ),

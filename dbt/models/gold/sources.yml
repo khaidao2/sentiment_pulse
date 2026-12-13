@@ -11,3 +11,4 @@ sources:
     schema: default
     tables:
       - name: news_entity_sentiment  # news_nlp/run.py  (DAG 3 news_entity_sentiment)
+      - name: news_entity_runs       # news_nlp/run.py  one row per (model_version, article)

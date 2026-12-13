@@ -15,6 +15,9 @@ Lessons carried over from reverse_etl/match_jobs_ai.py, which hit each one:
     the run green with partial coverage instead of being killed red.
   * FAILURE IS PER ARTICLE; the run fails only above MAX_FAILURE_RATE. An
     article that fails MAX_ATTEMPTS times is parked, not retried for ever.
+  * RECALL IS GATED. Of the stocks the guard accepted on its own, the run fails
+    if the model wrote rows for fewer than MIN_RECALL (once MIN_RECALL_BASE
+    are counted): v1 kept about one in three tickers of a market wrap.
 
 Newest articles first: features read the last sessions, so a backlog is
 worked from the end that matters.
@@ -47,6 +50,8 @@ MAX_ARTICLES_PER_RUN = 60
 RUN_BUDGET_SECONDS = 25 * 60   # the DAG runs every 30 min with a 28 min timeout
 MAX_FAILURE_RATE = 0.25
 MAX_ATTEMPTS = 3
+MIN_RECALL = 0.8
+MIN_RECALL_BASE = 50
 
 _RETRYABLE = (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError,
               ValidationError)
@@ -98,7 +103,7 @@ def process(store: Store, aliases: list[Alias], complete: Complete, model: str, 
     version = model_version(model)
     articles = store.rows(pending_sql(version, limit))
     stats = {"pending": len(articles), "ok": 0, "failed": 0, "rows": 0, "dropped": 0,
-             "skipped_budget": 0}
+             "accepted": 0, "accepted_kept": 0, "skipped_budget": 0}
     t0 = clock()
     for i, a in enumerate(articles):
         if clock() - t0 > budget:
@@ -108,7 +113,7 @@ def process(store: Store, aliases: list[Alias], complete: Complete, model: str, 
         started = clock()
         run = {"content_hash": a["content_hash"], "model_version": version,
                "attempts": int(a.get("attempts") or 0) + 1, "n_rows": 0, "n_dropped": 0,
-               "error": "", "status": "ok"}
+               "n_accepted": 0, "n_accepted_kept": 0, "error": "", "status": "ok"}
         try:
             out = extract(content_hash=a["content_hash"], article_id=a["article_id"],
                           title=a.get("title"), body=a.get("body_text"), published=_day(a),
@@ -119,7 +124,10 @@ def process(store: Store, aliases: list[Alias], complete: Complete, model: str, 
             log.warning("article %s failed: %s", a["content_hash"][:12], run["error"])
         else:
             rows = [_row(r.model_dump(), a) for r in out.rows]
-            run.update(n_rows=len(rows), n_dropped=sum(out.dropped.values()))
+            run.update(n_rows=len(rows), n_dropped=sum(out.dropped.values()),
+                       n_accepted=out.n_accepted, n_accepted_kept=out.n_accepted_kept)
+            stats["accepted"] += out.n_accepted
+            stats["accepted_kept"] += out.n_accepted_kept
             stats["ok"] += 1
             stats["rows"] += len(rows)
             stats["dropped"] += run["n_dropped"]
@@ -184,6 +192,13 @@ def failure_rate(stats: dict[str, int]) -> float:
     return stats["failed"] / done if done else 0.0
 
 
+def recall(stats: dict[str, int]) -> float | None:
+    """Share of guard-accepted stocks that got a row; None below MIN_RECALL_BASE."""
+    if stats["accepted"] < MIN_RECALL_BASE:
+        return None
+    return stats["accepted_kept"] / stats["accepted"]
+
+
 def main(argv: list[str] | None = None) -> int:
     from clickhouse import ClickHouseHttp
     from llm import OpenAICompatible
@@ -211,6 +226,11 @@ def main(argv: list[str] | None = None) -> int:
     if failure_rate(stats) > MAX_FAILURE_RATE:
         log.error("failure rate %.0f%% is above %.0f%%: treating the run as an outage",
                   100 * failure_rate(stats), 100 * MAX_FAILURE_RATE)
+        return 1
+    r = recall(stats)
+    if r is not None and r < MIN_RECALL:
+        log.error("recall %.0f%% of %d guard-accepted stocks is below %.0f%%: the model is "
+                  "dropping candidates", 100 * r, stats["accepted"], 100 * MIN_RECALL)
         return 1
     return 0
 
