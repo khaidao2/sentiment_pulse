@@ -3,6 +3,9 @@ from datetime import datetime, timedelta
 
 from airflow import DAG
 from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
+{% if emits_asset %}
+from airflow.sdk import Asset
+{% endif %}
 from kubernetes.client import models as k8s
 
 default_args = {
@@ -75,4 +78,5 @@ with DAG(
                 ),
             ),
 {% endfor %}        ],
+{% endif %}{% if emits_asset %}        outlets=[Asset("{{ emits_asset }}")],
 {% endif %}    )

@@ -23,6 +23,9 @@ VALID_KINDS = ("producer", "streaming")
 # k8s names — keep them to a safe snake_case slug.
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
+# Airflow Asset URI: valid RFC-3986 scheme + non-empty body, no whitespace or quotes.
+_ASSET_URI_RE = re.compile(r"^[a-z][a-z0-9+.-]*://[^\s\"']+$")
+
 
 class ContractError(ValueError):
     """A contract YAML is malformed or missing required fields."""
@@ -49,6 +52,11 @@ class Contract:
     @property
     def dag_id(self) -> str:
         return f"crawl_{self.name}"
+
+    @property
+    def emits_asset(self) -> str | None:
+        """Optional Airflow Asset URI emitted by a producer DAG's crawl task."""
+        return (self.airflow or {}).get("emits_asset")
 
     @property
     def table(self) -> str:
@@ -117,11 +125,27 @@ def load_contract(path: str | Path) -> Contract:
     return contract
 
 
+def validate_asset_uri(uri: Any, *, path: Path | str = "<contract>") -> str:
+    """Validate an opt-in Airflow Asset URI at the contract boundary."""
+    if not isinstance(uri, str) or not _ASSET_URI_RE.match(uri):
+        raise ContractError(
+            f"{path}: airflow.emits_asset must be a valid URI like "
+            f"'sentpul://bronze/jobs/<source>', got {uri!r}"
+        )
+    if uri.startswith("airflow://"):
+        raise ContractError(
+            f"{path}: airflow.emits_asset cannot use the reserved 'airflow://' scheme, got {uri!r}"
+        )
+    return uri
+
+
 def _validate_kind(c: Contract, path: Path) -> None:
     """Enforce the per-kind required blocks."""
     if c.kind == "producer":
         if not c.airflow:
             raise ContractError(f"{path}: producer contract requires an 'airflow' block")
+        if c.emits_asset is not None:
+            validate_asset_uri(c.emits_asset, path=path)
     elif c.kind == "streaming":
         if not c.workload:
             raise ContractError(f"{path}: streaming contract requires a 'workload' block")
