@@ -1,8 +1,10 @@
 # Hand-written DAG (NOT sent-gen) — reverse ETL: silver_current -> web Postgres.
 #
-# Runs after transform_itviec (03:00) has refreshed silver_current, and pushes
+# Triggered by the `sentpul://silver/jobs` asset emitted by `transform_itviec`'s
+# `dbt_build` task once silver_current has been refreshed and tested, then pushes
 # the changed slice into the web app's Postgres `jobs` table via an idempotent
-# upsert. Data activation — the web reads its own Postgres; this only writes.
+# upsert (keeping the 1-day watermark look-back). Data activation — the web
+# reads its own Postgres; this only writes.
 #
 # Runs in the `airflow` namespace. Postgres connection comes from the
 # `webapp-postgres-credentials` secret (key `dsn`), created when the web's
@@ -12,7 +14,10 @@ from datetime import datetime, timedelta
 
 from airflow import DAG
 from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
+from airflow.sdk import Asset
 from kubernetes.client import models as k8s
+
+SILVER_JOBS_ASSET = Asset("sentpul://silver/jobs")
 
 # PAUSED 2026-12-07. match_jobs_ai asks a paid model about 200 postings a
 # night, its edges count toward no official figure, and every try since
@@ -32,7 +37,7 @@ with DAG(
     dag_id="reverse_etl_itviec",
     default_args=default_args,
     description="Upsert silver_current -> web Postgres jobs, then classify role families",
-    schedule="0 4 * * *",  # after transform_itviec (0 3 * * *)
+    schedule=[SILVER_JOBS_ASSET],  # triggered immediately after transform_itviec.dbt_build
     start_date=datetime(2026, 1, 1),
     catchup=False,
     max_active_runs=1,

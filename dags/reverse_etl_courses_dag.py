@@ -3,15 +3,15 @@
 # The courses half of the activation path, in the order the data depends on:
 #
 #   crawl_courses       Sun 01:00  (sent-gen, courses_dag.py)  -> Kafka -> MinIO
-#   transform_itviec    daily 03:00  runs a bare `dbt build`, which has no
+#   transform_itviec    asset-triggered after all 4 job crawls (08:00 UTC
+#                       fallback); runs a bare `dbt build`, which has no
 #                       selector and therefore builds bronze_courses and
 #                       silver_courses along with everything else
 #   THIS                Sun 05:00  silver_courses -> courses, course_hierarchy,
 #                                  then course_skills
 #
 # Sunday, because the crawl is weekly and running this daily would re-derive an
-# unchanged catalogue six times for nothing. 05:00 leaves the 03:00 dbt build
-# and the 04:00 reverse_etl_itviec run clear.
+# unchanged catalogue six times for nothing.
 #
 # TASK ORDER IS A DATA DEPENDENCY, not tidiness. sync_course_skills writes a
 # junction whose course_id must already exist in `courses`; it skips and counts
@@ -92,7 +92,7 @@ with DAG(
     dag_id="reverse_etl_courses",
     default_args=default_args,
     description="Upsert silver_courses -> web Postgres courses, hierarchy and skills",
-    schedule="0 5 * * 0",  # Sunday, after the weekly crawl and the 03:00 dbt build
+    schedule="0 5 * * 0",  # Sunday, after the weekly crawl
     start_date=datetime(2026, 1, 1),
     catchup=False,
     max_active_runs=1,

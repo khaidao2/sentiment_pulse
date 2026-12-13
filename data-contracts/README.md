@@ -47,6 +47,9 @@ crawler image free of `sentpul`/pyyaml and independent of this repo's layout):
 - `kafka.topic` → `KAFKA_TOPIC`, `kafka.bootstrap_servers` → `KAFKA_BOOTSTRAP_SERVERS`
 - every key in the optional `crawler:` block → the same name upper-cased
   (`listing_url` → `LISTING_URL`, `max_pages` → `MAX_PAGES`, `delay` → `DELAY`)
+- optional `airflow.emits_asset` → validated URI rendered as `outlets=[Asset(...)]`
+  on the generated crawl task (used by the four job crawls to trigger
+  `transform_itviec` via Airflow Assets)
 
 ```yaml
 crawler:
