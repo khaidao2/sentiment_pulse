@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 
 from airflow import DAG
 from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
+from airflow.sdk import Asset
 from kubernetes.client import models as k8s
 
 default_args = {
@@ -48,4 +49,5 @@ with DAG(
             k8s.V1EnvVar(name="MAX_PAGES", value="100"),
             k8s.V1EnvVar(name="DELAY", value="0.5"),
         ],
+        outlets=[Asset("sentpul://bronze/jobs/itviec")],
     )

@@ -37,6 +37,7 @@ crawler:
 
 airflow:
   schedule: "30 2 * * *"         # 30min after itviec so the two don't overlap
+  emits_asset: sentpul://bronze/jobs/topcv
   namespace: airflow
   image: ghcr.io/khaidao2/sentiment-pulse-crawler:latest
   command: "cd /app && python -m api_crawler.jobs.topcv"
