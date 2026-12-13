@@ -7,11 +7,14 @@
 #                       fallback); runs a bare `dbt build`, which has no
 #                       selector and therefore builds bronze_courses and
 #                       silver_courses along with everything else
-#   THIS                Sun 05:00  silver_courses -> courses, course_hierarchy,
+#   THIS                Sun 09:00  silver_courses -> courses, course_hierarchy,
 #                                  then course_skills
 #
 # Sunday, because the crawl is weekly and running this daily would re-derive an
-# unchanged catalogue six times for nothing.
+# unchanged catalogue six times for nothing. 09:00, because the only dbt build
+# guaranteed to follow the 01:00 crawl at a known time is transform_itviec's
+# 08:00 UTC fallback; its asset-triggered run waits on the job crawls and has no
+# fixed time. At 05:00 this read last week's silver_courses.
 #
 # TASK ORDER IS A DATA DEPENDENCY, not tidiness. sync_course_skills writes a
 # junction whose course_id must already exist in `courses`; it skips and counts
@@ -92,7 +95,7 @@ with DAG(
     dag_id="reverse_etl_courses",
     default_args=default_args,
     description="Upsert silver_courses -> web Postgres courses, hierarchy and skills",
-    schedule="0 5 * * 0",  # Sunday, after the weekly crawl
+    schedule="0 9 * * 0",  # Sunday, after the weekly crawl and the 08:00 fallback dbt build
     start_date=datetime(2026, 1, 1),
     catchup=False,
     max_active_runs=1,
