@@ -52,7 +52,9 @@ def _task(task_id: str, arguments: list[str]) -> KubernetesPodOperator:
         get_logs=True,
         on_finish_action="delete_pod",
         startup_timeout_seconds=600,
-        execution_timeout=timedelta(minutes=30),
+        # 90 min, not 30: the fedora node is on wifi, and a slow link stretches the
+        # per-ticker loop past 30 min (12-11 run took 27 min; 12-14 timed out x3).
+        execution_timeout=timedelta(minutes=90),
         container_resources=k8s.V1ResourceRequirements(
             requests={"cpu": "50m", "memory": "128Mi"},
             limits={"cpu": "500m", "memory": "512Mi"},

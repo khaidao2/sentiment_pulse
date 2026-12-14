@@ -1,0 +1,50 @@
+"""The client retries what a flaky link or a busy gateway causes, and nothing else."""
+
+import io
+import json
+import urllib.error
+
+import llm
+import pytest
+
+OK = json.dumps({"choices": [{"message": {"content": '{"rows": []}'}}]}).encode()
+
+
+def _http(code):
+    return urllib.error.HTTPError("u", code, "x", {}, io.BytesIO(b""))
+
+
+def _client(monkeypatch, outcomes):
+    calls, waits = [], []
+
+    def urlopen(req, timeout):
+        calls.append(req)
+        out = outcomes.pop(0)
+        if isinstance(out, BaseException):
+            raise out
+        return io.BytesIO(out)
+
+    monkeypatch.setattr(llm.urllib.request, "urlopen", urlopen)
+    return llm.OpenAICompatible("http://gw/v1", "m", sleep=waits.append), calls, waits
+
+
+@pytest.mark.parametrize("first", [_http(408), _http(503), urllib.error.URLError("dns"),
+                                   TimeoutError()])
+def test_transient_failure_is_retried(monkeypatch, first):
+    client, calls, waits = _client(monkeypatch, [first, OK])
+    assert client("s", "u") == '{"rows": []}'
+    assert len(calls) == 2 and waits == [5.0]
+
+
+def test_gives_up_after_the_last_attempt(monkeypatch):
+    client, calls, waits = _client(monkeypatch, [_http(408)] * 3)
+    with pytest.raises(urllib.error.HTTPError):
+        client("s", "u")
+    assert len(calls) == 3 and waits == [5.0, 10.0]
+
+
+def test_client_error_is_not_retried(monkeypatch):
+    client, calls, _ = _client(monkeypatch, [_http(400)])
+    with pytest.raises(urllib.error.HTTPError):
+        client("s", "u")
+    assert len(calls) == 1
