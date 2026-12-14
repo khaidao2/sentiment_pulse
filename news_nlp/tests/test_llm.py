@@ -4,9 +4,8 @@ import io
 import json
 import urllib.error
 
-import pytest
-
 import llm
+import pytest
 
 OK = json.dumps({"choices": [{"message": {"content": '{"rows": []}'}}]}).encode()
 
