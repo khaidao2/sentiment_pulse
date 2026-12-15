@@ -48,3 +48,18 @@ def test_client_error_is_not_retried(monkeypatch):
     with pytest.raises(urllib.error.HTTPError):
         client("s", "u")
     assert len(calls) == 1
+
+
+def test_request_caps_reply_length(monkeypatch):
+    client, calls, _ = _client(monkeypatch, [OK])
+    client("s", "u")
+    assert json.loads(calls[0].data)["max_tokens"] == llm.MAX_TOKENS
+
+
+def test_truncated_reply_raises_and_is_not_retried(monkeypatch):
+    cut = json.dumps({"choices": [{"finish_reason": "length",
+                                   "message": {"content": '{"rows": [{"sym'}}]}).encode()
+    client, calls, waits = _client(monkeypatch, [cut, OK])
+    with pytest.raises(llm.ReplyTruncated):
+        client("s", "u")
+    assert len(calls) == 1 and waits == []
