@@ -51,6 +51,10 @@ with DAG(
         get_logs=True,
         on_finish_action="delete_pod",
         startup_timeout_seconds=600,
+        # khaibaai, not fedora: this task's work is internet calls (the AI gateway) and an image
+        # pull from ghcr.io, and fedora's wifi drops DNS mid-run. Airflow itself and
+        # the data-heavy tasks stay on fedora next to Kafka, MinIO and ClickHouse.
+        node_selector={"kubernetes.io/hostname": "khaibaai"},
         execution_timeout=timedelta(minutes=28),
         container_resources=k8s.V1ResourceRequirements(
             requests={"cpu": "50m", "memory": "128Mi"},

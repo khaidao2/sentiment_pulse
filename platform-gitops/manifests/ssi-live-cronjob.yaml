@@ -23,6 +23,10 @@ spec:
       template:
         spec:
           restartPolicy: OnFailure
+          # khaibaai, not fedora: the job streams SSI and writes to S3 all session, and
+          # fedora's wifi drops DNS. It reads nothing from the in-cluster data stores.
+          nodeSelector:
+            kubernetes.io/hostname: khaibaai
           containers:
             - name: live
               image: ghcr.io/khaidao2/sentiment-pulse-market-data:latest

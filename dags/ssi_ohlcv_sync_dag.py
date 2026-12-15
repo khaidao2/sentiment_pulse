@@ -52,6 +52,10 @@ def _task(task_id: str, arguments: list[str]) -> KubernetesPodOperator:
         get_logs=True,
         on_finish_action="delete_pod",
         startup_timeout_seconds=600,
+        # khaibaai, not fedora: this task's work is internet calls (SSI API) and an image
+        # pull from ghcr.io, and fedora's wifi drops DNS mid-run. Airflow itself and
+        # the data-heavy tasks stay on fedora next to Kafka, MinIO and ClickHouse.
+        node_selector={"kubernetes.io/hostname": "khaibaai"},
         # 90 min, not 30: the fedora node is on wifi, and a slow link stretches the
         # per-ticker loop past 30 min (12-11 run took 27 min; 12-14 timed out x3).
         execution_timeout=timedelta(minutes=90),
