@@ -20,11 +20,22 @@ log = logging.getLogger("news_nlp")
 #: when it is busy, 502/503/504 when the model behind it is.
 RETRY_STATUS = frozenset({408, 429, 502, 503, 504})
 
+#: Ceiling on reply length. The largest real reply is well under 3k tokens (24
+#: entities); a reply that loops runs until the gateway's ~240s receive timeout
+#: answers 408, about 7k tokens at the ~30 tok/s it decodes. 4096 stops the loop
+#: near 140s with an honest error instead of three 4-minute 408s.
+MAX_TOKENS = 4096
+
+
+class ReplyTruncated(ValueError):
+    """The model hit max_tokens: the reply is cut mid-JSON. At temperature 0 a
+    retry would loop the same way, so this is not retried."""
+
 
 class OpenAICompatible:
     def __init__(self, endpoint: str, model: str, api_key: str = "",
                  timeout: float = 300.0, attempts: int = 3, backoff: float = 5.0,
-                 sleep=time.sleep) -> None:
+                 sleep=time.sleep, max_tokens: int = MAX_TOKENS) -> None:
         self.url = endpoint.rstrip("/") + "/chat/completions"
         self.model = model
         self.api_key = api_key
@@ -32,11 +43,13 @@ class OpenAICompatible:
         self.attempts = attempts
         self.backoff = backoff
         self.sleep = sleep
+        self.max_tokens = max_tokens
 
     def __call__(self, system: str, user: str) -> str:
         body = json.dumps({
             "model": self.model,
             "temperature": 0,
+            "max_tokens": self.max_tokens,
             # JSON mode: the server constrains decoding to valid JSON, so a
             # reply is parseable even when the model would have added prose.
             "response_format": {"type": "json_object"},
@@ -52,7 +65,10 @@ class OpenAICompatible:
         for attempt in range(1, self.attempts + 1):
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout) as r:
-                    return json.load(r)["choices"][0]["message"]["content"]
+                    choice = json.load(r)["choices"][0]
+                if choice.get("finish_reason") == "length":
+                    raise ReplyTruncated(f"reply hit max_tokens={self.max_tokens}")
+                return choice["message"]["content"]
             except urllib.error.HTTPError as exc:
                 if exc.code not in RETRY_STATUS or attempt == self.attempts:
                     raise
