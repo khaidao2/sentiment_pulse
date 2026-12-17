@@ -59,14 +59,14 @@ spec:
               valueFrom: {secretKeyRef: {name: telegram-credentials, key: bot-token}}
             - name: TELEGRAM_ALLOWED_CHAT_IDS
               valueFrom: {secretKeyRef: {name: telegram-credentials, key: chat-id, optional: true}}
-            # Read-only SSI FastConnect Trading (cash account). Optional: until the
-            # owner adds Trading keys the morning plan uses the paper book.
-            - name: SSI_TRADING_CONSUMER_ID
-              valueFrom: {secretKeyRef: {name: ssi-trading-credentials, key: consumer-id, optional: true}}
-            - name: SSI_TRADING_CONSUMER_SECRET
-              valueFrom: {secretKeyRef: {name: ssi-trading-credentials, key: consumer-secret, optional: true}}
-            - name: SSI_ACCOUNT
-              valueFrom: {secretKeyRef: {name: ssi-trading-credentials, key: account, optional: true}}
+            # The owner's real SSI Cash account, read-only (SSI API v3, no-OTP
+            # token that cannot trade). Same key pair DAG 2 uses for market data.
+            - name: SSI_API_KEY
+              valueFrom: {secretKeyRef: {name: ssi-api-credentials, key: api_key, optional: true}}
+            - name: SSI_API_SECRET
+              valueFrom: {secretKeyRef: {name: ssi-api-credentials, key: api_secret, optional: true}}
+            - name: SSI_ACCOUNT_TYPE
+              value: Cash
             - name: DEEPSEEK_API_KEY
               valueFrom: {secretKeyRef: {name: deepseek-credentials, key: api-key, optional: true}}
             - name: LLM_ENDPOINT
