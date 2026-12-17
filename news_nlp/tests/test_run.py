@@ -124,3 +124,23 @@ def test_processed_at_is_ict_wall_time():
     stamped = datetime.strptime(job._now(), "%Y-%m-%d %H:%M:%S.%f")
     ict_now = datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=7)
     assert abs((stamped - ict_now).total_seconds()) < 5
+
+
+def test_a_truncated_reply_parks_the_article_and_is_not_an_outage():
+    from llm import ReplyTruncated
+
+    def oversized(system: str, user: str) -> str:
+        raise ReplyTruncated("reply hit max_tokens=4096")
+
+    calls = iter([oversized, vcb, vcb])
+
+    def complete(system: str, user: str) -> str:
+        return next(calls)(system, user)
+
+    store = FakeStore([art(1), art(2), art(3)])
+    stats = process(store, ALIASES, complete, "m", clock=iter(range(100)).__next__)
+    assert (stats["ok"], stats["failed"], stats["parked"]) == (2, 0, 1)
+    assert failure_rate(stats) == 0.0
+    [parked] = [r for r in store.inserted["news_entity_runs"] if r["status"] == "failed"]
+    assert parked["attempts"] == MAX_ATTEMPTS
+    assert parked["error"].startswith("ReplyTruncated")

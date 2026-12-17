@@ -45,8 +45,20 @@ PROMPT_VERSION = "v1"
 #: Vietnamese financial news; the tail is boilerplate and related-article lists.
 MAX_CHARS = 4000
 
-#: Bound on UNCONFIRMED candidates listed in one prompt.
+#: Bound on UNCONFIRMED candidates listed for one article.
 MAX_UNCONFIRMED = 25
+
+#: Candidates per model call. Each returned entity costs ~170 tokens, so a
+#: market wrap with 33 candidates needs ~5.7k reply tokens: past MAX_TOKENS
+#: and past the gateway's ~240s receive timeout at ~19 tok/s. Twelve keep a
+#: reply near 2k tokens. An article at or under this bound sends the same
+#: single prompt as before chunking, so PROMPT_VERSION stays v1.
+CHUNK_SIZE = 12
+
+#: Appended to every prompt after the first: sector and market entities come
+#: from the first call only, so later calls cannot repeat or contradict them.
+STOCKS_ONLY = ('Sector and market entities for this article are already handled: '
+               'return only scope "stock" entities for the candidates above.')
 
 SYSTEM = f"""Bạn là chuyên gia phân tích tin tức tài chính Việt Nam.
 You read one Vietnamese financial news article and return JSON only:
@@ -82,15 +94,27 @@ def model_version(model: str) -> str:
     return f"llm-{model.replace(':', '-')}-{PROMPT_VERSION}"
 
 
-def user_prompt(text: str, accepted: list[Mention], pending: list[Mention]) -> str:
+def candidate_lines(accepted: list[Mention], pending: list[Mention]) -> list[str]:
     lines = [f"- {m.symbol} (\"{m.span}\")" for m in _first_per_symbol(accepted)]
     unconfirmed = [m for m in _first_per_symbol(pending)
                    if m.symbol not in {a.symbol for a in accepted}]
     # With SSI's ~1,500 codes a market wrap can hold dozens of bare tickers;
     # the first MAX_UNCONFIRMED in reading order keep the prompt bounded.
     lines += [f"- {m.symbol} (\"{m.span}\") UNCONFIRMED" for m in unconfirmed[:MAX_UNCONFIRMED]]
-    return ("CANDIDATES:\n" + ("\n".join(lines) or "(none)")
-            + "\n\nARTICLE:\n" + text[:MAX_CHARS])
+    return lines
+
+
+def user_prompts(text: str, accepted: list[Mention], pending: list[Mention]) -> list[str]:
+    """One prompt per CHUNK_SIZE candidates; always at least one."""
+    lines = candidate_lines(accepted, pending)
+    chunks = [lines[i:i + CHUNK_SIZE] for i in range(0, len(lines), CHUNK_SIZE)] or [[]]
+    prompts = []
+    for i, chunk in enumerate(chunks):
+        head = "CANDIDATES:\n" + ("\n".join(chunk) or "(none)")
+        if i:
+            head += "\n\n" + STOCKS_ONLY
+        prompts.append(head + "\n\nARTICLE:\n" + text[:MAX_CHARS])
+    return prompts
 
 
 def parse_reply(content: str) -> list[dict]:
@@ -135,17 +159,24 @@ def extract(*, content_hash: str, article_id: str, title: str | None, body: str 
     text = article_text(title, body)
     res = resolve(text, aliases, published)
     accepted, pending = list(res.accepted), list(res.needs_confirmation)
-    reply = complete(SYSTEM, user_prompt(text, accepted, pending))
+    # Every chunk is asked before any row is built: one failed call fails the
+    # whole article, so an article is never written half-labelled.
+    replies = [(i, raw)
+               for i, prompt in enumerate(user_prompts(text, accepted, pending))
+               for raw in parse_reply(complete(SYSTEM, prompt))]
 
     first_accepted = {m.symbol: m for m in reversed(accepted)}
     first_pending = {m.symbol: m for m in reversed(pending)}
     out = Outcome()
     seen: set[tuple[str, str]] = set()
-    for raw in parse_reply(reply):
+    for chunk, raw in replies:
         try:
             e = LlmEntity.model_validate(raw)
         except ValidationError:
             out.dropped["invalid"] += 1
+            continue
+        if chunk and e.scope != "stock":
+            out.dropped["not_a_candidate"] += 1
             continue
         if (e.scope, e.symbol) in seen:
             out.dropped["duplicate"] += 1

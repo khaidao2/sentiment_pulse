@@ -14,7 +14,10 @@ Lessons carried over from reverse_etl/match_jobs_ai.py, which hit each one:
   * RUN BUDGET under the DAG's execution_timeout, so a slow CPU model ends
     the run green with partial coverage instead of being killed red.
   * FAILURE IS PER ARTICLE; the run fails only above MAX_FAILURE_RATE. An
-    article that fails MAX_ATTEMPTS times is parked, not retried for ever.
+    article that fails MAX_ATTEMPTS times is parked, not retried for ever. A
+    reply cut at max_tokens repeats at temperature 0, so that article is parked
+    on its first failure and left out of the failure rate: one oversized
+    article in a 3-article batch is not an outage.
 
 Newest articles first: features read the last sessions, so a backlog is
 worked from the end that matters.
@@ -39,6 +42,7 @@ from typing import Protocol
 
 from aliases import Alias, aliases_from_rows, aliases_from_ssi
 from extract import Complete, extract, model_version
+from llm import ReplyTruncated
 from pydantic import ValidationError
 
 log = logging.getLogger("news_nlp")
@@ -98,7 +102,7 @@ def process(store: Store, aliases: list[Alias], complete: Complete, model: str, 
     version = model_version(model)
     articles = store.rows(pending_sql(version, limit))
     stats = {"pending": len(articles), "ok": 0, "failed": 0, "rows": 0, "dropped": 0,
-             "skipped_budget": 0}
+             "skipped_budget": 0, "parked": 0}
     t0 = clock()
     for i, a in enumerate(articles):
         if clock() - t0 > budget:
@@ -113,6 +117,11 @@ def process(store: Store, aliases: list[Alias], complete: Complete, model: str, 
             out = extract(content_hash=a["content_hash"], article_id=a["article_id"],
                           title=a.get("title"), body=a.get("body_text"), published=_day(a),
                           aliases=aliases, complete=complete, model=model)
+        except ReplyTruncated as exc:
+            run.update(status="failed", attempts=MAX_ATTEMPTS,
+                       error=f"{type(exc).__name__}: {exc}"[:500])
+            stats["parked"] += 1
+            log.warning("article %s parked: %s", a["content_hash"][:12], run["error"])
         except _RETRYABLE as exc:
             run.update(status="failed", error=f"{type(exc).__name__}: {exc}"[:500])
             stats["failed"] += 1
