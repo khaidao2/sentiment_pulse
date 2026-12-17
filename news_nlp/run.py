@@ -17,7 +17,11 @@ Lessons carried over from reverse_etl/match_jobs_ai.py, which hit each one:
     article that fails MAX_ATTEMPTS times is parked, not retried for ever. A
     reply cut at max_tokens repeats at temperature 0, so that article is parked
     on its first failure and left out of the failure rate: one oversized
-    article in a 3-article batch is not an outage.
+    article in a 3-article batch is not an outage. The rate also needs at
+    least MIN_FAILED_FOR_OUTAGE failures: since chunking, a run can finish
+    only two big articles inside its budget, and one 408 among two is 50%.
+    A real outage fails every article it reaches, so it still shows two or
+    more failures well inside the budget.
 
 Newest articles first: features read the last sessions, so a backlog is
 worked from the end that matters.
@@ -50,6 +54,7 @@ log = logging.getLogger("news_nlp")
 MAX_ARTICLES_PER_RUN = 60
 RUN_BUDGET_SECONDS = 25 * 60   # the DAG runs every 30 min with a 28 min timeout
 MAX_FAILURE_RATE = 0.25
+MIN_FAILED_FOR_OUTAGE = 2
 MAX_ATTEMPTS = 3
 
 _RETRYABLE = (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError,
@@ -199,6 +204,12 @@ def failure_rate(stats: dict[str, int]) -> float:
     return stats["failed"] / done if done else 0.0
 
 
+def is_outage(stats: dict[str, int]) -> bool:
+    """Too many failures to be bad luck: the rate is above MAX_FAILURE_RATE
+    and there are at least MIN_FAILED_FOR_OUTAGE failures behind it."""
+    return stats["failed"] >= MIN_FAILED_FOR_OUTAGE and failure_rate(stats) > MAX_FAILURE_RATE
+
+
 def main(argv: list[str] | None = None) -> int:
     from clickhouse import ClickHouseHttp
     from llm import OpenAICompatible
@@ -225,10 +236,14 @@ def main(argv: list[str] | None = None) -> int:
     stats = process(store, aliases, complete, model, limit=args.limit,
                     write=not args.dry_run)
     log.info("model_version=%s %s", model_version(model), stats)
-    if failure_rate(stats) > MAX_FAILURE_RATE:
+    if is_outage(stats):
         log.error("failure rate %.0f%% is above %.0f%%: treating the run as an outage",
                   100 * failure_rate(stats), 100 * MAX_FAILURE_RATE)
         return 1
+    if failure_rate(stats) > MAX_FAILURE_RATE:
+        log.warning("failure rate %.0f%% from %d failure(s): below the %d needed to call it "
+                    "an outage", 100 * failure_rate(stats), stats["failed"],
+                    MIN_FAILED_FOR_OUTAGE)
     return 0
 
 
