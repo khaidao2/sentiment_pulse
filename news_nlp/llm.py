@@ -20,16 +20,18 @@ log = logging.getLogger("news_nlp")
 #: when it is busy, 502/503/504 when the model behind it is.
 RETRY_STATUS = frozenset({408, 429, 502, 503, 504})
 
-#: Ceiling on reply length. The largest real reply is well under 3k tokens (24
-#: entities); a reply that loops runs until the gateway's ~240s receive timeout
-#: answers 408, about 7k tokens at the ~30 tok/s it decodes. 4096 stops the loop
-#: near 140s with an honest error instead of three 4-minute 408s.
+#: Ceiling on reply length. Truncated replies seen on 2026-12-17 were not loops:
+#: a 33-candidate market wrap legitimately needs ~5.7k tokens (~170 per entity,
+#: plus ~500 of hidden reasoning). extract.CHUNK_SIZE keeps each call near 2k,
+#: so 4096 is a safety stop that ends a runaway reply with an honest error
+#: instead of a 408 at the gateway's ~240s receive timeout.
 MAX_TOKENS = 4096
 
 
 class ReplyTruncated(ValueError):
     """The model hit max_tokens: the reply is cut mid-JSON. At temperature 0 a
-    retry would loop the same way, so this is not retried."""
+    retry is cut the same way, so this is not retried and run.py parks the
+    article."""
 
 
 class OpenAICompatible:

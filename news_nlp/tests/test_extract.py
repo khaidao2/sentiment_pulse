@@ -6,9 +6,10 @@ import json
 from datetime import date
 from pathlib import Path
 
+import extract as extract_mod
 import pytest
 from aliases import article_text, load_seed
-from extract import extract, model_version, parse_reply, sentence_around, user_prompt
+from extract import extract, model_version, parse_reply, sentence_around, user_prompts
 from pydantic import ValidationError
 from schema import LlmEntity, normalise_scores
 
@@ -155,7 +156,7 @@ def test_parse_reply_refuses_non_json():
 
 def test_prompt_lists_each_symbol_once_and_truncates():
     text = article_text("VCB và Vietcombank", "x" * 10_000)
-    p = user_prompt(text, [], [])
+    [p] = user_prompts(text, [], [])
     assert len(p) < 4100
     assert "(none)" in p
 
@@ -174,6 +175,57 @@ def test_prompt_caps_unconfirmed_candidates():
     from extract import MAX_UNCONFIRMED
     pending = [Mention(f"A{i:02d}", "SECTOR:OTHER", f"A{i:02d}", i * 5, i * 5 + 3, "ticker", "unconfirmed")
                for i in range(40)]
-    p = user_prompt("x", [], pending)
+    p = "".join(user_prompts("x", [], pending))
     assert p.count("UNCONFIRMED") == MAX_UNCONFIRMED
     assert "A00" in p and "A39" not in p
+
+
+# --- chunking: a market wrap's candidates are split across calls ---------------
+
+def _mentions(n: int):
+    from aliases import Mention
+    return [Mention(f"B{i:02d}", "SECTOR:OTHER", f"B{i:02d}", i * 5, i * 5 + 3, "ticker", "unambiguous")
+            for i in range(n)]
+
+
+def test_a_short_candidate_list_is_one_prompt_without_the_stocks_only_line():
+    [p] = user_prompts("x", _mentions(extract_mod.CHUNK_SIZE), [])
+    assert extract_mod.STOCKS_ONLY not in p
+    assert p.count("\n- B") == extract_mod.CHUNK_SIZE
+
+
+def test_a_long_candidate_list_is_split_and_later_calls_ask_for_stocks_only():
+    from aliases import Mention
+    pending = [Mention(f"C{i:02d}", "SECTOR:OTHER", f"C{i:02d}", 500 + i * 5, 503 + i * 5,
+                       "ticker", "unconfirmed") for i in range(19)]
+    prompts = user_prompts("x", _mentions(14), pending)   # the 2c2540d35206 shape: 14 + 19
+    assert [p.count("\n- ") for p in prompts] == [12, 12, 9]
+    assert [extract_mod.STOCKS_ONLY in p for p in prompts] == [False, True, True]
+    assert all(p.endswith("ARTICLE:\nx") for p in prompts)
+
+
+def test_rows_from_every_chunk_are_merged_and_later_market_rows_dropped(monkeypatch):
+    monkeypatch.setattr(extract_mod, "CHUNK_SIZE", 1)
+    body = "Vietcombank báo lãi. Hòa Phát lỗ. VN-Index giảm nhẹ."
+    replies = iter([
+        [ent(symbol="VCB"), ent("market", "VNINDEX", evidence_text="VN-Index giảm nhẹ.")],
+        [ent(symbol="HPG"), ent("market", "VNINDEX", evidence_text="VN-Index giảm nhẹ.")],
+    ])
+    prompts: list[str] = []
+
+    def complete(system: str, user: str) -> str:
+        prompts.append(user)
+        return json.dumps({"entities": next(replies)}, ensure_ascii=False)
+
+    out = run("VCB và HPG", body, complete)
+    assert len(prompts) == 2
+    assert sorted((r.scope, r.symbol) for r in out.rows) == [
+        ("market", "VNINDEX"), ("stock", "HPG"), ("stock", "VCB")]
+    assert out.dropped["not_a_candidate"] == 1
+
+
+def test_one_failed_chunk_fails_the_whole_article(monkeypatch):
+    monkeypatch.setattr(extract_mod, "CHUNK_SIZE", 1)
+    calls = iter([json.dumps({"entities": [ent(symbol="VCB")]}), "not json"])
+    with pytest.raises(ValueError):
+        run("VCB và HPG", "", lambda system, user: next(calls))
