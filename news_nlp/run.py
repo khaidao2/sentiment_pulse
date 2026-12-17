@@ -42,7 +42,7 @@ from typing import Protocol
 
 from aliases import Alias, aliases_from_rows, aliases_from_ssi
 from extract import Complete, extract, model_version
-from llm import ReplyTruncated
+from llm import ReplyTruncated, RunBudgetSpent
 from pydantic import ValidationError
 
 log = logging.getLogger("news_nlp")
@@ -117,6 +117,12 @@ def process(store: Store, aliases: list[Alias], complete: Complete, model: str, 
             out = extract(content_hash=a["content_hash"], article_id=a["article_id"],
                           title=a.get("title"), body=a.get("body_text"), published=_day(a),
                           aliases=aliases, complete=complete, model=model)
+        except RunBudgetSpent as exc:
+            # Mid-article: write nothing, so the article stays pending whole.
+            stats["skipped_budget"] = len(articles) - i
+            log.info("run budget spent inside article %s (%s); %d articles left",
+                     a["content_hash"][:12], exc, len(articles) - i)
+            break
         except ReplyTruncated as exc:
             run.update(status="failed", attempts=MAX_ATTEMPTS,
                        error=f"{type(exc).__name__}: {exc}"[:500])
@@ -210,8 +216,10 @@ def main(argv: list[str] | None = None) -> int:
         database=os.environ.get("CLICKHOUSE_DB", "default"),
     )
     model = os.environ["LLM_MODEL"]
-    complete = OpenAICompatible(os.environ["LLM_ENDPOINT"], model,
-                                os.environ.get("LLM_API_KEY", ""))
+    started = time.monotonic()
+    complete = OpenAICompatible(
+        os.environ["LLM_ENDPOINT"], model, os.environ.get("LLM_API_KEY", ""),
+        remaining=lambda: RUN_BUDGET_SECONDS - (time.monotonic() - started))
     store.ensure_tables()
     aliases = load_aliases(store)
     stats = process(store, aliases, complete, model, limit=args.limit,

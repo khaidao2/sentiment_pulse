@@ -144,3 +144,21 @@ def test_a_truncated_reply_parks_the_article_and_is_not_an_outage():
     [parked] = [r for r in store.inserted["news_entity_runs"] if r["status"] == "failed"]
     assert parked["attempts"] == MAX_ATTEMPTS
     assert parked["error"].startswith("ReplyTruncated")
+
+
+def test_budget_spent_mid_article_writes_nothing_and_stops_the_run():
+    from llm import RunBudgetSpent
+
+    calls = iter([vcb, None])
+
+    def complete(system: str, user: str) -> str:
+        fn = next(calls)
+        if fn is None:
+            raise RunBudgetSpent("10s left")
+        return fn(system, user)
+
+    store = FakeStore([art(1), art(2), art(3)])
+    stats = process(store, ALIASES, complete, "m", clock=iter(range(100)).__next__)
+    assert (stats["ok"], stats["failed"], stats["skipped_budget"]) == (1, 0, 2)
+    assert [r["content_hash"] for r in store.inserted["news_entity_runs"]] == [art(1)["content_hash"]]
+    assert failure_rate(stats) == 0.0

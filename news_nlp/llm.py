@@ -34,10 +34,21 @@ class ReplyTruncated(ValueError):
     article."""
 
 
+#: Time one call may need: the gateway answers 408 after ~240s at the latest.
+#: A call (or a retry) starts only while this much of the run budget is left.
+CALL_RESERVE_SECONDS = 260.0
+
+
+class RunBudgetSpent(Exception):
+    """Not enough run budget left to start another model call. Not an article
+    failure: the article stays pending and the next run takes it."""
+
+
 class OpenAICompatible:
     def __init__(self, endpoint: str, model: str, api_key: str = "",
                  timeout: float = 300.0, attempts: int = 3, backoff: float = 5.0,
-                 sleep=time.sleep, max_tokens: int = MAX_TOKENS) -> None:
+                 sleep=time.sleep, max_tokens: int = MAX_TOKENS,
+                 remaining=None) -> None:
         self.url = endpoint.rstrip("/") + "/chat/completions"
         self.model = model
         self.api_key = api_key
@@ -46,6 +57,11 @@ class OpenAICompatible:
         self.backoff = backoff
         self.sleep = sleep
         self.max_tokens = max_tokens
+        #: Seconds of run budget left, or None for no limit. Checked before
+        #: every attempt, retries included: a chunked article makes several
+        #: calls, so a check between articles alone let one started at minute
+        #: 24 run past the DAG's 28-minute execution_timeout (2026-12-17).
+        self.remaining = remaining
 
     def __call__(self, system: str, user: str) -> str:
         body = json.dumps({
@@ -65,6 +81,10 @@ class OpenAICompatible:
             headers["Authorization"] = f"Bearer {self.api_key}"
         req = urllib.request.Request(self.url, data=body, headers=headers)
         for attempt in range(1, self.attempts + 1):
+            left = None if self.remaining is None else self.remaining()
+            if left is not None and left < CALL_RESERVE_SECONDS:
+                raise RunBudgetSpent(f"{left:.0f}s left, a call needs "
+                                     f"{CALL_RESERVE_SECONDS:.0f}s")
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout) as r:
                     choice = json.load(r)["choices"][0]
