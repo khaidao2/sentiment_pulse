@@ -7,7 +7,7 @@ import urllib.error
 from pathlib import Path
 
 from aliases import load_seed
-from run import MAX_ATTEMPTS, failure_rate, pending_sql, process
+from run import MAX_ATTEMPTS, failure_rate, is_outage, pending_sql, process
 
 ALIASES = load_seed(Path(__file__).resolve().parents[2] / "dbt" / "seeds" / "security_aliases.csv")
 
@@ -162,3 +162,24 @@ def test_budget_spent_mid_article_writes_nothing_and_stops_the_run():
     assert (stats["ok"], stats["failed"], stats["skipped_budget"]) == (1, 0, 2)
     assert [r["content_hash"] for r in store.inserted["news_entity_runs"]] == [art(1)["content_hash"]]
     assert failure_rate(stats) == 0.0
+
+
+def _stats(ok: int, failed: int) -> dict[str, int]:
+    return {"ok": ok, "failed": failed, "parked": 0, "skipped_budget": 0}
+
+
+def test_one_failure_among_two_articles_is_not_an_outage():
+    # The 2026-12-17 10:25 run: two chunked articles fit the budget, one 408.
+    assert failure_rate(_stats(1, 1)) == 0.5
+    assert not is_outage(_stats(1, 1))
+    assert not is_outage(_stats(0, 1))
+
+
+def test_a_real_outage_still_fails_the_run():
+    assert is_outage(_stats(0, 2))
+    assert is_outage(_stats(3, 2))
+    assert is_outage(_stats(0, 10))
+
+
+def test_a_low_rate_is_never_an_outage():
+    assert not is_outage(_stats(30, 2))
