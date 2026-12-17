@@ -1,0 +1,69 @@
+# stock-tv broker agent: a long-polling Telegram bot (no webhook, no ingress)
+# that answers the owner's questions about the paper signals, the paper book,
+# prices and news. PAPER ONLY: its tools are read-only and nothing in it places
+# an order. Code: stock_ml.broker in the private stock-getting-it repo, same
+# image as DAG 5/6.
+#
+# Models: DeepSeek first (deepseek-credentials), the lab AI gateway as fallback
+# (ai-gateway-credentials); plain /commands work when both are down.
+# Only chats in telegram-credentials/chat-id get answers. Until that key exists
+# every chat is refused and its id is logged.
+#
+# One replica, Recreate: two pollers on one bot token make Telegram answer 409.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stock-broker-agent
+  namespace: airflow
+  labels:
+    app: stock-broker-agent
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: stock-broker-agent
+  template:
+    metadata:
+      labels:
+        app: stock-broker-agent
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: khaibaai
+      imagePullSecrets:
+        - name: ghcr-pull
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: broker
+          image: ghcr.io/khaidao2/stock-tv-ml-train:latest
+          imagePullPolicy: Always
+          command: ["python", "-m", "stock_ml.broker"]
+          env:
+            - name: CLICKHOUSE_HOST
+              value: clickhouse.database.svc.cluster.local
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom: {secretKeyRef: {name: clickhouse-credentials, key: password}}
+            - name: PAPER_S3_ENDPOINT
+              value: http://minio.database.svc.cluster.local:9000
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom: {secretKeyRef: {name: minio-credentials, key: accessKey}}
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom: {secretKeyRef: {name: minio-credentials, key: secretKey}}
+            - name: TELEGRAM_BOT_TOKEN
+              valueFrom: {secretKeyRef: {name: telegram-credentials, key: bot-token}}
+            - name: TELEGRAM_ALLOWED_CHAT_IDS
+              valueFrom: {secretKeyRef: {name: telegram-credentials, key: chat-id, optional: true}}
+            - name: DEEPSEEK_API_KEY
+              valueFrom: {secretKeyRef: {name: deepseek-credentials, key: api-key, optional: true}}
+            - name: LLM_ENDPOINT
+              valueFrom: {secretKeyRef: {name: ai-gateway-credentials, key: endpoint, optional: true}}
+            - name: LLM_API_KEY
+              valueFrom: {secretKeyRef: {name: ai-gateway-credentials, key: api_key, optional: true}}
+            - name: LLM_MODEL
+              valueFrom: {secretKeyRef: {name: ai-gateway-credentials, key: model, optional: true}}
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {cpu: "1", memory: 2Gi}
