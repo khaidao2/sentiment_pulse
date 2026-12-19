@@ -6,8 +6,11 @@
 # securities runs first because the OHLCV universe is read from it.
 #
 # Each run re-reads the last 10 days, so a missed run, a holiday or an SSI
-# correction heals on the next one. History before that is a one-off backfill:
-#   python run.py ohlcv --since 2024-01-01      (~1,520 calls, a few minutes)
+# correction heals on the next one. SSI serves prices adjusted as of the call,
+# so a symbol whose re-read bars were rescaled (a dividend or bonus issue went
+# ex) has its whole history reloaded from 2016-01-01 in the same run.
+# History before the window is a one-off backfill:
+#   python run.py ohlcv --since 2016-01-01      (~1,500 symbols, ~40 minutes)
 #
 # Credentials: ssi-api-credentials (sealed into airflow), a DATA-ONLY token --
 # market_data never sends an OTP, so the token cannot trade.
