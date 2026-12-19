@@ -59,14 +59,27 @@ spec:
               valueFrom: {secretKeyRef: {name: telegram-credentials, key: bot-token}}
             - name: TELEGRAM_ALLOWED_CHAT_IDS
               valueFrom: {secretKeyRef: {name: telegram-credentials, key: chat-id, optional: true}}
-            # The owner's real SSI Cash account, read-only (SSI API v3, no-OTP
-            # token that cannot trade). Same key pair DAG 2 uses for market data.
+            # The owner's real SSI Cash account. Reads use the no-OTP token that
+            # cannot trade (same key pair DAG 2 uses for market data).
             - name: SSI_API_KEY
               valueFrom: {secretKeyRef: {name: ssi-api-credentials, key: api_key, optional: true}}
             - name: SSI_API_SECRET
               valueFrom: {secretKeyRef: {name: ssi-api-credentials, key: api_secret, optional: true}}
             - name: SSI_ACCOUNT_TYPE
               value: Cash
+            # Real orders (stock_ml.live): the signing key, plus guards. An order
+            # also needs the owner's daily SmartOTP approval (/login) and a
+            # confirm tap per order. TRADING_ENABLED=0 turns every real order off.
+            - name: SSI_PRIVATE_KEY
+              valueFrom: {secretKeyRef: {name: ssi-trading-credentials, key: private_key, optional: true}}
+            - name: TRADING_ENABLED
+              value: "1"
+            - name: TRADE_MAX_ORDER_VND
+              value: "30000000"
+            - name: TRADE_MAX_DAY_VND
+              value: "30000000"
+            - name: TRADE_MAX_ORDERS_DAY
+              value: "5"
             - name: DEEPSEEK_API_KEY
               valueFrom: {secretKeyRef: {name: deepseek-credentials, key: api-key, optional: true}}
             - name: LLM_ENDPOINT
