@@ -29,7 +29,15 @@ with DAG(
     default_args={
         "owner": "airflow",
         "depends_on_past": False,
-        "retries": 0,  # the next run 30 min later is the retry; the watermark makes it safe
+        # One quick retry, for runs whose worker pod never started: 2026-12-17
+        # 23:55 and 2026-12-18 15:25 failed in seconds with an executor "state
+        # mismatch" and no task log, so the job never ran and the next half-hour
+        # slot was the only recovery. A run that did start and failed (an
+        # outage, or the 28 min timeout) is retried once too; with
+        # max_active_runs=1 that takes the slot the next run would have used,
+        # and the watermark makes a repeat safe.
+        "retries": 1,
+        "retry_delay": timedelta(minutes=1),
     },
     description="Entity-level sentiment on new news articles (Qwen via the lab AI gateway)",
     schedule="25,55 0-15,23 * * *",  # 10m after transform_vnnews; 06:00-22:59 ICT
