@@ -15,7 +15,7 @@ split in half and retried, down to single headlines; a headline that still gets
 no answer stays unlabelled (no row), never guessed.
 
     python -m stock_news.run crawl --symbols FPT,HPG [--since 2016-01-01]
-    python -m stock_news.run label [--limit 5000]
+    python -m stock_news.run label [--limit 5000] [--since 2019-01-01]
 """
 from __future__ import annotations
 
@@ -174,13 +174,14 @@ def run_crawl(symbols: list[str], since: datetime, workers: int = 3) -> None:
             print(f"crawl {sym}: {n}", file=sys.stderr, flush=True)
 
 
-def run_label(limit: int, workers: int = 4) -> None:
+def run_label(limit: int, workers: int = 4, since: str = "2016-01-01") -> None:
     ch = _ch()
     ask = Gateway(os.environ["LLM_ENDPOINT"], os.environ["LLM_MODEL"], os.environ.get("LLM_API_KEY", ""))
     todo = ch.rows(f"""SELECT h.symbol AS symbol, h.url AS url, any(h.title) AS title
         FROM stock_headlines AS h FINAL
         LEFT ANTI JOIN (SELECT symbol, url FROM stock_headline_labels FINAL
                         WHERE model_version = '{MODEL_VERSION}') AS l USING (symbol, url)
+        WHERE h.published_at >= toDateTime('{datetime.fromisoformat(since):%Y-%m-%d %H:%M:%S}', 'Asia/Ho_Chi_Minh')
         GROUP BY symbol, url ORDER BY symbol, url LIMIT {int(limit)}""")
     batches, cur = [], []
     for r in todo:
@@ -218,6 +219,7 @@ def main(argv=None) -> None:
     lb = sub.add_parser("label")
     lb.add_argument("--limit", type=int, default=5000)
     lb.add_argument("--workers", type=int, default=4)
+    lb.add_argument("--since", default="2016-01-01", help="label only headlines published on or after this date")
     a = p.parse_args(argv)
     if a.cmd == "crawl":
         if a.symbols.startswith("@"):
@@ -227,7 +229,7 @@ def main(argv=None) -> None:
             syms = a.symbols.split(",")
         run_crawl([s.strip().upper() for s in syms if s.strip()], datetime.fromisoformat(a.since), a.workers)
     else:
-        run_label(a.limit, a.workers)
+        run_label(a.limit, a.workers, a.since)
 
 
 if __name__ == "__main__":
