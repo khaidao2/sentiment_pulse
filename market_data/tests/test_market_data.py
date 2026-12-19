@@ -82,11 +82,14 @@ class FakeApi:
 
 
 class FakeStore:
-    def __init__(self, universe=()):
+    def __init__(self, universe=(), closes=()):
         self.universe = universe
+        self.closes = list(closes)   # stored bars: (symbol, "YYYY-MM-DD", close)
         self.inserted: dict[str, list] = {}
 
     def rows(self, sql):
+        if "ohlcv_daily" in sql:
+            return [{"symbol": s, "d": d, "close": c} for s, d, c in self.closes]
         return [{"symbol": s} for s in self.universe]
 
     def insert(self, table, rows):
@@ -264,3 +267,57 @@ def test_s3_sink_sets_type_and_cache():
     export.S3Sink("b", "ap-southeast-1", client=Client()).put("ohlcv/1d/HPG.json", b"{}")
     assert calls == [{"Bucket": "b", "Key": "ohlcv/1d/HPG.json", "Body": b"{}",
                       "ContentType": "application/json", "CacheControl": "public, max-age=300"}]
+
+
+# --- adjusted history ---------------------------------------------------------------
+
+def _days(sym, closes, start=10):
+    return [bar(sym, d=f"2026/12/{start + i:02d}", o=c, h=c, lo=c, c=c) for i, c in enumerate(closes)]
+
+
+class HistoryApi(FakeApi):
+    """Window calls return `window`; calls from HISTORY_START return `history`."""
+
+    def __init__(self, window, history):
+        super().__init__()
+        self.window, self.history = window, history
+
+    def get(self, path, **q):
+        self.calls.append((path, q))
+        return self.history if q["from"].startswith(run.HISTORY_START.strftime("%Y/%m/%d")) \
+            else self.window
+
+
+def test_a_rescaled_symbol_reloads_its_whole_history():
+    stored = [("VNM", f"2026-12-{10 + i:02d}", c) for i, c in enumerate([60_000, 61_000, 62_000])]
+    window = _days("VNM", [58_320, 59_292, 60_264, 60_500])     # x0.972: a dividend went ex
+    history = _days("VNM", [50_000] * 30, start=1)
+    api, store = HistoryApi(window, history), FakeStore(closes=stored)
+    stats = run.sync_ohlcv(api, store, ["VNM"], date(2026, 12, 10), date(2026, 12, 13), readjust=True)
+    assert stats["readjusted"] == 1 and stats["bars"] == 30
+    assert len(api.calls) == 2 and api.calls[1][1]["from"].startswith("2016/01/01")
+
+
+def test_one_corrected_bar_or_the_newest_bar_is_not_a_rescale():
+    stored = [("HPG", f"2026-12-{10 + i:02d}", c) for i, c in enumerate([26_000, 26_500, 27_000])]
+    newest_moved = _days("HPG", [26_000, 26_500, 28_000])          # only the newest day differs
+    one_fixed = _days("HPG", [26_000, 26_600, 27_000, 27_100])     # one bar corrected
+    for window in (newest_moved, one_fixed):
+        api = HistoryApi(window, [])
+        stats = run.sync_ohlcv(api, FakeStore(closes=stored), ["HPG"], date(2026, 12, 10),
+                               date(2026, 12, 13), readjust=True)
+        assert stats["readjusted"] == 0 and len(api.calls) == 1
+
+
+def test_backfill_does_not_compare():
+    api = HistoryApi(_days("VNM", [1, 2, 3]), [])
+    store = FakeStore(closes=[("VNM", "2026-12-10", 99.0)])
+    assert run.sync_ohlcv(api, store, ["VNM"], date(2026, 12, 10), date(2026, 12, 13))["readjusted"] == 0
+
+
+def test_readjustment_math():
+    rows = [{"trading_date": d, "close": c} for d, c in
+            [("2026-12-10", 97.2), ("2026-12-11", 194.4), ("2026-12-12", 300.0)]]
+    assert run.readjustment(rows, {"2026-12-10": 100.0, "2026-12-11": 200.0, "2026-12-12": 300.0}) \
+        == pytest.approx(0.972)
+    assert run.readjustment(rows, {"2026-12-10": 100.0}) is None   # one day is not enough
