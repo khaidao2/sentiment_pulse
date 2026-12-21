@@ -85,5 +85,16 @@ left join (select * from {{ ref('news_features_sparse') }} where scope = 'sector
     on se.kind = c.kind and se.t0_idx = c.session_idx and se.entity = u.sector_code
 left join (select * from {{ ref('news_features_sparse') }} where scope = 'market' and entity = 'VNINDEX') as mk
     on mk.kind = c.kind and mk.t0_idx = c.session_idx
-left join {{ ref('ohlcv_technicals') }} as t
+-- Only the columns used, and only bars the grid can reach: ohlcv_technicals holds
+-- 2016 onwards since the adjusted-price reload (2.28M rows), and joining all of
+-- it pushed this model past the 800 MB cap on 2026-12-19.
+left join (
+    select
+        symbol, trading_date,
+        ret_1d, ret_5d, ret_20d, close_to_ma5, close_to_ma20, close_to_ma50,
+        macd, macd_signal, rsi_14, bb_pos_20, atr_14_pct, realized_vol_20d,
+        vol_ratio_20d, rel_ret_vnindex_5d
+    from {{ ref('ohlcv_technicals') }}
+    where trading_date >= toDate('2023-12-01')  -- prev session of the grid's 2024-01-02 start
+) as t
     on t.symbol = u.symbol and t.trading_date = c.bar_date
