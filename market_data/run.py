@@ -35,6 +35,7 @@ from typing import Protocol
 from zoneinfo import ZoneInfo
 
 from transform import (
+    FUNDS,
     INDICES,
     MEMBER_INDICES,
     bar_row,
@@ -88,7 +89,7 @@ def universe(store: Store) -> list[str]:
         "SELECT symbol FROM ssi_securities FINAL "
         "WHERE stock_type = 'Stock' AND length(symbol) = 3 AND cw_underlying = '' "
         "ORDER BY symbol")
-    return list(INDICES) + [r["symbol"] for r in eq]
+    return list(INDICES) + list(FUNDS) + [r["symbol"] for r in eq]
 
 
 def _fetch(api: Api, sym: str, start: date, end: date) -> list:

@@ -14,6 +14,10 @@ from datetime import date, datetime
 # "UPINDEX" answer 204 No Content.
 INDICES = ("VNINDEX", "VN30", "VN100", "HNXINDEX", "HNX30", "HNXUPCOMINDEX")
 MEMBER_INDICES = ("VN30", "HNX30")
+# Index ETFs, synced for the broker's ETF card. Stored with is_index = 1: the
+# flag means "not a single stock", so every stock universe (is_index = 0) and
+# the model's training rows leave them out.
+FUNDS = ("E1VFVN30", "FUEVFVND")
 
 
 def _num(v: object) -> float | None:
@@ -91,7 +95,7 @@ def bar_row(r: Mapping[str, object], ingested_at: datetime) -> dict | None:
         "close": close,
         "volume": _int(r.get("volume")) or 0,
         "value": _num(r.get("value")) or 0.0,
-        "is_index": 1 if str(r["symbol"]).upper() in INDICES else 0,
+        "is_index": 1 if str(r["symbol"]).upper() in (*INDICES, *FUNDS) else 0,
         "source": "ssi_v3",
         "ingested_at": ingested_at.strftime("%Y-%m-%d %H:%M:%S"),
     }
