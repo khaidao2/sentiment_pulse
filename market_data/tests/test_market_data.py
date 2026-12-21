@@ -116,6 +116,11 @@ def test_a_short_securities_reply_is_refused():
 def test_universe_puts_indices_first():
     assert run.universe(FakeStore(["HPG"]))[:2] == ["VNINDEX", "VN30"]
     assert run.universe(FakeStore(["HPG"]))[-1] == "HPG"
+    assert "E1VFVN30" in run.universe(FakeStore(["HPG"]))
+
+
+def test_etf_bars_are_kept_out_of_stock_universes():
+    assert bar_row(bar("E1VFVN30", c="31500"), NOW)["is_index"] == 1
 
 
 def test_ohlcv_isolates_failures_and_pages():
