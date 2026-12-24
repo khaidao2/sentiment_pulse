@@ -66,6 +66,14 @@ UNMANAGED_DEBT = {
     "minio-credentials",
 }
 
+#: SECRETS DELETED ON PURPOSE, whose DAGs are off. ai-gateway-credentials went
+#: in INC-006 (2026-12-24): the key was retired. Its two readers do not run: news_entity_sentiment is paused in Airflow, and
+#: reverse_etl_itviec has MATCH_JOBS_AI_ENABLED = False. Turning either on
+#: means sealing a new key first and removing the name from here.
+REVOKED = {
+    "ai-gateway-credentials",
+}
+
 
 def _dag_secret_refs() -> dict[str, set[Path]]:
     """Secret names referenced by a V1SecretKeySelector in any DAG file.
@@ -123,6 +131,7 @@ def test_every_dag_secret_is_sealed_into_the_airflow_namespace():
         if name not in sealed
         and name not in CHART_OWNED
         and name not in UNMANAGED_DEBT
+        and name not in REVOKED
     }
     assert not missing, (
         "these DAG secrets are not sealed into the airflow namespace, so the "

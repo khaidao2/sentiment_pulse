@@ -8,53 +8,16 @@ data:
     tunnel: c3fe5ab2-42d6-466c-9b0e-17ff88b14de6
     credentials-file: /etc/cloudflared/creds/credentials.json
     ingress:
-      - hostname: airflow.sentpul.click
-        service: http://airflow-api-server.airflow:8080
-      - hostname: argocd.sentpul.click
-        service: http://argocd-server.argocd:80
-      - hostname: kafka.sentpul.click
-        service: http://kafka-ui.kafka:80
+      # INC-006 (2026-12-24): only wepower and the Keycloak it signs in through are
+      # public. The other ten hostnames were removed, not lost: `git log -p` on this
+      # file has each route with the reason for its shape. Restore them one at a time.
       - hostname: auth.sentpul.click
         service: http://keycloak.keycloak:80
-      - hostname: grafana.sentpul.click
-        service: http://grafana.airflow:80
-      - hostname: minio.sentpul.click
-        service: http://minio.database:9001
-      - hostname: minio-api.sentpul.click
-        service: http://minio.database:9000
-      - hostname: cloudbeaver.sentpul.click
-        service: http://oauth2-proxy-cloudbeaver.database:80
-      # Sentiment Pulse web app. Hostname reused from the removed WEPOWER HUB so
-      # no new Cloudflare DNS record is needed. ClusterIP, not NodePort: the
-      # cross-node pod networking that forced NodePort before was fixed
-      # 2026-10-29 (firewalld forward reject + stale flannel VXLAN peers).
+      # Sentiment Pulse web app. ClusterIP, not NodePort: the cross-node pod
+      # networking that forced NodePort before was fixed 2026-10-29 (firewalld
+      # forward reject + stale flannel VXLAN peers).
       - hostname: wepower.sentpul.click
         service: http://sentiment-pulse-web.webapp:80
-      # Mission Control, the agent operations platform. Routed to its
-      # oauth2-proxy and NOT to the application, the same as cloudbeaver above.
-      # The app has its own Keycloak client but does not enforce it yet: its API
-      # answers /api/workspaces with 200 and no credentials, verified against a
-      # running container. A direct route here would publish the agent fleet's
-      # data to the internet.
-      #
-      # This hostname needs a Cloudflare DNS record, unlike wepower.sentpul.click
-      # which reused one. Until the record and the Deployment both exist, this
-      # rule resolves to nothing rather than to something unprotected.
-      - hostname: mission-control.sentpul.click
-        service: http://oauth2-proxy-mission-control.mission-control:80
-      # YTU Ops staging. Routed to the oauth2-proxy sidecar in the agent pod
-      # (Service gateway), never to the agent or web directly. Needs a Cloudflare
-      # DNS record; until it exists this rule resolves to nothing.
-      - hostname: ytu-staging.sentpul.click
-        service: http://gateway.ytu-staging:80
-      # YTU Odoo (Discuss chat with the agents, and the Odoo back office). Odoo is its own login:
-      # Keycloak sign-in through client ytu-odoo (invite-only, an existing user is linked by
-      # verified email), password login kept. list_db is off and dbfilter pins ytu_odoo, so the
-      # database manager is closed. Routed through odoo-proxy (nginx), which sets the forwarded
-      # headers Odoo's proxy_mode needs and returns 404 for /web/database. DNS record created with
-      # `cloudflared tunnel route dns`.
-      - hostname: ytu-odoo.sentpul.click
-        service: http://odoo-proxy.ytu-staging:80
       - service: http_status:404
 ---
 apiVersion: apps/v1

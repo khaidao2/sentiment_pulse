@@ -21,7 +21,8 @@ metadata:
   labels:
     app: stock-broker-agent
 spec:
-  replicas: 1
+  # Stopped on 2026-12-24 (INC-006). 1 starts it again.
+  replicas: 0
   strategy:
     type: Recreate
   selector:

@@ -33,6 +33,8 @@ check_airflow() {
 }
 
 check_http wepower https://wepower.sentpul.click/health
-check_http argocd  https://argocd.sentpul.click/healthz
-check_airflow
+check_http auth    https://auth.sentpul.click
+# Not public since INC-006 (2026-12-24). Restore with their tunnel routes:
+# check_http argocd  https://argocd.sentpul.click/healthz
+# check_airflow
 exit "$fail"
