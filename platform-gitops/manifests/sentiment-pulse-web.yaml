@@ -66,21 +66,26 @@ spec:
               value: http://127.0.0.1:8181
             # The LLM gateway. envFrom would import alias/team/user/source too,
             # which the app has no use for, so the three it needs are named.
+            # Optional since INC-006 (2026-12-24): the key was deleted, and without it
+            # the site runs and the AI features answer "unavailable".
             - name: AI_GATEWAY_ENDPOINT
               valueFrom:
                 secretKeyRef:
                   name: ai-gateway-credentials
                   key: endpoint
+                  optional: true
             - name: AI_GATEWAY_API_KEY
               valueFrom:
                 secretKeyRef:
                   name: ai-gateway-credentials
                   key: api_key
+                  optional: true
             - name: AI_GATEWAY_MODEL
               valueFrom:
                 secretKeyRef:
                   name: ai-gateway-credentials
                   key: model
+                  optional: true
             - name: JWT_SECRET
               valueFrom:
                 secretKeyRef:

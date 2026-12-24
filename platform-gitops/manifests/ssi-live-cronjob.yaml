@@ -10,6 +10,8 @@ metadata:
   name: ssi-live
   namespace: airflow
 spec:
+  # Stopped on 2026-12-24 (INC-006).
+  suspend: true
   schedule: "50 8 * * 1-5"
   timeZone: "Asia/Ho_Chi_Minh"
   concurrencyPolicy: Forbid
