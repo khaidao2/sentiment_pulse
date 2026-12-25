@@ -207,3 +207,12 @@ models:
               values: ["self", "url", "simhash"]
       - name: near_duplicates
         description: "Number of other articles this one matched within 48h."
+  - name: silver_products
+    description: "One row per wholesale product with its latest known values. image_s3_uri links our own copy of the image."
+    columns:
+      - name: product_id
+        data_tests: [not_null, unique]
+      - name: url
+        data_tests: [not_null, unique]
+      - name: title
+        data_tests: [not_null]

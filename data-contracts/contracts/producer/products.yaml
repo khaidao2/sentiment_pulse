@@ -1,0 +1,53 @@
+name: products
+kind: producer
+schema_file: data-contracts/schemas/raw/products.avsc
+
+apicurio:
+  group_id: sentiment-pulse
+  artifact_id: products-schema
+  type: AVRO
+
+kafka:
+  topic: sentiment-pulse.products
+  bootstrap_servers: kafka.kafka.svc.cluster.local:9092
+
+sink:
+  clickhouse:
+    table: products
+    database: default
+
+# Read by api_crawler/jobs/products/config.py. One listing page per entry: page
+# one of a keyword is what a buyer sees, and it keeps the crawl to ~30 page
+# requests a day.
+crawler:
+  # made-in-china.com search keywords, aimed at small problem-solving goods.
+  keywords: >-
+    posture corrector, cable organizer, pet hair remover, drain hair catcher,
+    car phone holder, motion sensor night light, silicone stretch lid,
+    shoe insole, knee brace, travel neck pillow, drawer organizer,
+    vacuum storage bag, mosquito repellent bracelet, sleep mask,
+    baby safety lock, garlic press, lint remover, water bottle brush,
+    laptop stand, blackhead remover, dog paw cleaner, reusable food bag,
+    luggage strap, screen cleaner
+  # gooddiy.com collection handles.
+  collections: hair-claws, hair-ties, jewelry-boxes, keychains
+  delay: 1.5
+  image_delay: 0.2
+  minio_endpoint: http://minio.database.svc.cluster.local:9000
+  minio_raw_bucket: sentiment-pulse-raw
+
+airflow:
+  schedule: "0 22 * * *"          # 05:00 Asia/Ho_Chi_Minh
+  namespace: airflow
+  image: ghcr.io/khaidao2/sentiment-pulse-crawler:latest
+  command: "cd /app && python -m api_crawler.jobs.products"
+  resources:
+    cpu: "500m"
+    memory: "512Mi"
+  env_from_secrets:
+    - env_var: MINIO_ACCESS_KEY
+      secret_name: minio-credentials
+      secret_key: accessKey
+    - env_var: MINIO_SECRET_KEY
+      secret_name: minio-credentials
+      secret_key: secretKey

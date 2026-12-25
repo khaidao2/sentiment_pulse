@@ -92,7 +92,9 @@ def _dag_secret_refs() -> dict[str, set[Path]]:
 
 
 def _sealed_into_airflow() -> set[str]:
-    """SealedSecret names this repo seals into the `airflow` namespace.
+    """Secret names this repo delivers into the `airflow` namespace.
+
+    From a SealedSecret, or from an ExternalSecret that reads Vault.
 
     The namespace on the SealedSecret is what matters: sealing is namespace-
     bound, so a copy in `webapp` does nothing for a pod in `airflow`. That
@@ -105,7 +107,9 @@ def _sealed_into_airflow() -> set[str]:
         except yaml.YAMLError:
             continue
         for doc in docs:
-            if not isinstance(doc, dict) or doc.get("kind") != "SealedSecret":
+            if not isinstance(doc, dict) or doc.get("kind") not in (
+                "SealedSecret", "ExternalSecret"
+            ):
                 continue
             meta = doc.get("metadata") or {}
             if meta.get("namespace") == "airflow":
@@ -157,9 +161,9 @@ def _application_includes() -> list[str]:
 
 
 def _sealed_secret_manifests() -> list[str]:
-    """Filenames under manifests/ that declare at least one SealedSecret."""
+    """Filenames under manifests/ that declare a SealedSecret or ExternalSecret."""
     return [path.name for path in sorted(MANIFESTS.glob("*.yaml"))
-            if "kind: SealedSecret" in path.read_text()]
+            if re.search(r"^kind: (Sealed|External)Secret$", path.read_text(), re.M)]
 
 
 @pytest.mark.parametrize("manifest", _sealed_secret_manifests())
