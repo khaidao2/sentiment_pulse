@@ -47,6 +47,16 @@ DDL = (
     ENGINE = ReplacingMergeTree(reported_at)
     ORDER BY product_id
     """,
+    "ALTER TABLE product_scores ADD COLUMN IF NOT EXISTS demand_index Nullable(Float64)",
+    """
+    CREATE TABLE IF NOT EXISTS product_trends (
+        query        String,
+        demand_index Float64,
+        fetched_at   DateTime('UTC') DEFAULT now()
+    )
+    ENGINE = ReplacingMergeTree(fetched_at)
+    ORDER BY query
+    """,
 )
 RETRY_STATUS = frozenset({408, 429, 500, 502, 503, 504})
 

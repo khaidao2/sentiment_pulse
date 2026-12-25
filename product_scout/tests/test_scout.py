@@ -2,15 +2,17 @@ import json
 import re
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 
 import criteria
 import message
 import pytest
 import run
+import trends
 
 PKG = Path(__file__).resolve().parents[1]
 PRODUCT = {"product_id": "p0", "title": "Drain <hair> catcher", "query": "drain hair catcher",
-           "price_max_usd": 1.0, "weight_g": None, "query_supplier_count": 12}
+           "price_max_usd": 1.0, "weight_g": None, "query_supplier_count": 12, "demand_index": None}
 GOOD = {"id": 0, "retail_usd": 15.0, "weight_g": 100, "problem": 9, "evergreen": 9, "upsell": 7,
         "demand": 8, "saturation": 5, "problem_solved": "Clogged drains", "upsell_idea": "3-pack",
         "risk": "Easy to copy"}
@@ -35,6 +37,50 @@ def test_margin_counts_cost_shipping_and_fees():
 def test_each_criterion_can_reject_on_its_own(change, name):
     row = _assess(**change)
     assert row["failed"] == [name] and not row["passed"]
+
+
+@pytest.mark.parametrize("index,rating", [(0, 0), (0.1, 0), (24.9, 5), (25, 6), (250, 9), (9999, 10)])
+def test_demand_rating_is_logarithmic(index, rating):
+    assert criteria.demand_rating(index) == rating
+
+
+def test_measured_demand_overrides_the_models_guess():
+    row = _assess({"demand_index": 6.8}, demand=9)
+    assert row["failed"] == ["demand"] and row["demand"] == 4
+    assert _assess({"demand_index": 100.0}, demand=1)["passed"]
+
+
+def test_score_uses_the_trend_of_the_products_category():
+    db = FakeDb([PRODUCT], [{"query": PRODUCT["query"], "demand_index": 400.0}])
+    run.score(db, FakeLlm(json.dumps({"products": [GOOD]})))
+    assert db.inserted[0][1]["demand_index"] == 400.0
+
+
+def test_trends_term_and_index():
+    assert trends.term("hair-claws") == "hair claw + hair claws" == trends.term("hair claw")
+    assert trends.term("jewelry-boxes") == "jewelry box + jewelry boxes"
+    assert trends.term("garlic press") == "garlic press + garlic presses"
+    assert trends.demand_index([{"value": [100, 0]}] + [{"value": [10, 5]}] * 52) == 50.0
+    with pytest.raises(trends.TrendsUnavailable):
+        trends.demand_index([{"value": [0, 5]}])
+
+
+def test_a_refusal_keeps_what_was_fetched():
+    def fetch(query):
+        if query == "b":
+            raise trends.TrendsUnavailable("HTTP 429")
+        return 12.5
+
+    db = FakeDb([{"query": "a"}, {"query": "b"}, {"query": "c"}])
+    assert run.refresh_trends(db, fetch) == 1
+    assert db.inserted == [("product_trends", {"query": "a", "demand_index": 12.5})]
+
+
+@pytest.mark.parametrize("status,text", [(429, ""), (200, "<html>"), (200, ")]}'{}")])
+def test_every_bad_response_is_unavailable(status, text):
+    session = SimpleNamespace(get=lambda url, params, timeout: SimpleNamespace(status_code=status, text=text))
+    with pytest.raises(trends.TrendsUnavailable):
+        trends.GoogleTrends(session, sleep=lambda s: None)("knee brace")
 
 
 def test_listed_weight_beats_the_estimate():
@@ -63,6 +109,7 @@ def test_near_misses_come_after_passes_and_are_labelled():
     assert [r["product_id"] for r in picks] == ["p2", "p1"]
     html = message.render(date(2026, 12, 25), picks, 9, 1)
     assert html.count("Near miss") == 1 and "fails saturation" in html
+    assert "(AI guess)" in html and "(Google Trends)" not in html
 
 
 def test_message_escapes_html_and_fits_telegram():
@@ -96,15 +143,15 @@ class FakeLlm:
 
 
 def test_score_writes_what_the_model_got_right():
-    db = FakeDb([PRODUCT, {**PRODUCT, "product_id": "p1"}])
+    db = FakeDb([PRODUCT, {**PRODUCT, "product_id": "p1"}], [])
     assert run.score(db, FakeLlm(json.dumps({"products": [GOOD]}))) == 1
     table, row = db.inserted[0]
-    assert (table, row["product_id"], row["model_version"]) == ("product_scores", "p0", "m")
+    assert (table, row["product_id"], row["model_version"]) == ("product_scores", "p0", run.version("m"))
 
 
 def test_score_fails_loudly_when_nothing_is_usable():
     with pytest.raises(RuntimeError):
-        run.score(FakeDb([PRODUCT]), FakeLlm("{}"))
+        run.score(FakeDb([PRODUCT], []), FakeLlm("{}"))
 
 
 def test_failed_send_leaves_products_reportable():
