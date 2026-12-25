@@ -12,7 +12,8 @@ import trends
 
 PKG = Path(__file__).resolve().parents[1]
 PRODUCT = {"product_id": "p0", "title": "Drain <hair> catcher", "query": "drain hair catcher",
-           "price_max_usd": 1.0, "weight_g": None, "query_supplier_count": 12, "demand_index": None}
+           "price_max_usd": 1.0, "weight_g": None, "query_supplier_count": 12, "demand_index": None,
+           "crowding": None}
 GOOD = {"id": 0, "retail_usd": 15.0, "weight_g": 100, "problem": 9, "evergreen": 9, "upsell": 7,
         "demand": 8, "saturation": 5, "problem_solved": "Clogged drains", "upsell_idea": "3-pack",
         "risk": "Easy to copy"}
@@ -50,10 +51,33 @@ def test_measured_demand_overrides_the_models_guess():
     assert _assess({"demand_index": 100.0}, demand=1)["passed"]
 
 
+@pytest.mark.parametrize("crowded,rating", [(0, 0), (0.1, 3), (1, 6), (2, 6), (2.01, 7), (24.6, 10)])
+def test_saturation_rating_passes_up_to_the_limit(crowded, rating):
+    assert criteria.saturation_rating(crowded) == rating
+
+
+def test_crowding_is_shops_per_demand_relative_to_the_anchor():
+    assert criteria.crowding(49, 49, 100.0) == 1.0
+    assert criteria.crowding(98, 49, 200.0) == 1.0      # twice the shops, twice the demand
+    assert criteria.crowding(None, 49, 100.0) is None and criteria.crowding(5, 49, None) is None
+    assert criteria.crowding(5, 49, 0.0) is None
+
+
+def test_measured_saturation_overrides_the_models_guess():
+    assert _assess({"crowding": 1.0}, saturation=10)["passed"]
+    row = _assess({"crowding": 5.0}, saturation=1)
+    assert row["failed"] == ["saturation"] and row["saturation"] == 8
+
+
+def test_shop_counts_cover_the_anchor():
+    assert json.loads(run.SHOPS.read_text())["counts"][trends.ANCHOR] > 0
+
+
 def test_score_uses_the_trend_of_the_products_category():
     db = FakeDb([PRODUCT], [{"query": PRODUCT["query"], "demand_index": 400.0}])
     run.score(db, FakeLlm(json.dumps({"products": [GOOD]})))
     assert db.inserted[0][1]["demand_index"] == 400.0
+    assert db.inserted[0][1]["crowding"] == 0.01       # 1 shop against the anchor's 49
 
 
 def test_trends_term_and_index():
@@ -109,7 +133,7 @@ def test_near_misses_come_after_passes_and_are_labelled():
     assert [r["product_id"] for r in picks] == ["p2", "p1"]
     html = message.render(date(2026, 12, 25), picks, 9, 1)
     assert html.count("Near miss") == 1 and "fails saturation" in html
-    assert "(AI guess)" in html and "(Google Trends)" not in html
+    assert html.count("(AI guess)") == 4 and "(shop count)" not in html and "(Google Trends)" not in html
 
 
 def test_message_escapes_html_and_fits_telegram():
@@ -172,4 +196,4 @@ def test_report_is_sent_even_with_no_product():
 
 def test_image_ships_every_module():
     copy = next(x for x in (PKG / "Dockerfile").read_text().splitlines() if x.startswith("COPY crit"))
-    assert {p.name for p in PKG.glob("*.py")} == set(copy.split()[1:-1])
+    assert {p.name for ext in ("*.py", "*.json") for p in PKG.glob(ext)} == set(copy.split()[1:-1])

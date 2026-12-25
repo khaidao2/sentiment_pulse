@@ -1,7 +1,8 @@
 """What makes a product worth reporting. Pure: no I/O.
 
 The model ESTIMATES (selling price, weight, 0-10 ratings); this module decides.
-Demand is measured with Google Trends; the model's rating is only the fallback.
+Demand is measured with Google Trends, and saturation as shops per unit of that
+demand (shops.json); the model's ratings are only the fallback.
 Margin is computed here from the listed cost, so the same estimates always give
 the same verdict and a threshold change needs no new model call.
 """
@@ -16,7 +17,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 # Part of model_version. Change it with any rule below, so stored verdicts made
 # under the old rules are not reported and those products are scored again.
-VERSION = "trends-1"
+VERSION = "measured-2"
 
 SHIPPING_USD_PER_KG = 12.0   # small-parcel air freight, China to buyer
 PAYMENT_FEE = 0.03           # card processing, share of the selling price
@@ -28,7 +29,8 @@ MIN_EVERGREEN = 7
 MIN_UPSELL = 6
 MIN_DEMAND = 6          # by Google Trends: DEMAND_PASS_INDEX or more
 DEMAND_PASS_INDEX = 25  # search interest, % of "posture corrector" (see trends.py)
-MAX_SATURATION = 6
+MAX_SATURATION = 6      # by shop count: CROWDING_LIMIT or less
+CROWDING_LIMIT = 2.0    # shops per unit of demand; "posture corrector" is 1
 
 SYSTEM = """You are a sceptical product analyst for a small online shop that sells to consumers \
 in the US and EU. For each wholesale product, estimate the values below.
@@ -104,6 +106,21 @@ def demand_rating(index: float) -> int:
     return max(0, min(10, math.floor(MIN_DEMAND + 3 * math.log10(index / DEMAND_PASS_INDEX))))
 
 
+def crowding(shops: int | None, anchor_shops: int, demand_index: float | None) -> float | None:
+    """Shops per unit of search demand, relative to the Trends anchor. The plain
+    count will not do: it mostly follows demand, so a cap would reject what sells."""
+    if shops is None or not demand_index:
+        return None
+    return round(shops / anchor_shops / (demand_index / 100), 2)
+
+
+def saturation_rating(crowded: float) -> int:
+    """Crowding -> 0-10, logarithmic like demand: CROWDING_LIMIT is 6, any more is 7+."""
+    if crowded <= 0:
+        return 0
+    return max(0, min(10, math.ceil(MAX_SATURATION + 3 * math.log10(crowded / CROWDING_LIMIT))))
+
+
 def assess(product: Mapping, estimate: Estimate) -> dict:
     """One product_scores row: the estimates, the margin and the failed criteria."""
     weight = product["weight_g"] or estimate.weight_g
@@ -112,6 +129,8 @@ def assess(product: Mapping, estimate: Estimate) -> dict:
     margin = 1 - PAYMENT_FEE - landed / estimate.retail_usd
     index = product["demand_index"]
     demand = estimate.demand if index is None else demand_rating(index)
+    crowded = product["crowding"]
+    saturation = estimate.saturation if crowded is None else saturation_rating(crowded)
     failed = [name for name, ok in (
         ("problem", estimate.problem >= MIN_PROBLEM),
         ("margin", margin >= MIN_MARGIN),
@@ -119,10 +138,10 @@ def assess(product: Mapping, estimate: Estimate) -> dict:
         ("evergreen", estimate.evergreen >= MIN_EVERGREEN),
         ("upsell", estimate.upsell >= MIN_UPSELL),
         ("demand", demand >= MIN_DEMAND),
-        ("saturation", estimate.saturation <= MAX_SATURATION),
+        ("saturation", saturation <= MAX_SATURATION),
     ) if not ok]
     score = (
-        2 * estimate.problem + 2 * demand + 2 * (10 - estimate.saturation)
+        2 * estimate.problem + 2 * demand + 2 * (10 - saturation)
         + estimate.evergreen + estimate.upsell + 2 * 10 * max(0.0, min(margin, 1.0))
     )
     return {
@@ -130,6 +149,8 @@ def assess(product: Mapping, estimate: Estimate) -> dict:
         **estimate.model_dump(exclude={"id", "weight_g"}),
         "demand": demand,
         "demand_index": index,   # null: demand is the model's guess
+        "saturation": saturation,
+        "crowding": crowded,     # null: saturation is the model's guess
         "weight_g": weight,
         "cost_usd": cost,
         "landed_usd": round(landed, 2),

@@ -48,6 +48,7 @@ DDL = (
     ORDER BY product_id
     """,
     "ALTER TABLE product_scores ADD COLUMN IF NOT EXISTS demand_index Nullable(Float64)",
+    "ALTER TABLE product_scores ADD COLUMN IF NOT EXISTS crowding Nullable(Float64)",
     """
     CREATE TABLE IF NOT EXISTS product_trends (
         query        String,

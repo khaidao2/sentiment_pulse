@@ -7,16 +7,18 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sys
 from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import criteria
 import message
 from clients import ClickHouse, DeepSeek, send_telegram
-from trends import GoogleTrends, TrendsUnavailable
+from trends import ANCHOR, GoogleTrends, TrendsUnavailable
 
 log = logging.getLogger("product_scout")
 
@@ -24,6 +26,8 @@ BATCH = 10          # products per model call
 MAX_PRODUCTS = 200  # per run: a ceiling on daily spend, not a target
 REPORT_SIZE = 5
 MAX_TRENDS = 10     # per run: Google answered 429 after 12 categories in a row
+
+SHOPS = Path(__file__).with_name("shops.json")   # made by scripts/count_shops.py
 
 STALE_TRENDS = """
 select query, max(t.fetched_at) as last_fetch
@@ -86,7 +90,12 @@ def score(db, llm) -> int:
     products = db.rows(UNSCORED, model=version(llm.model), limit=str(MAX_PRODUCTS))
     trends = {r["query"]: r["demand_index"]
               for r in db.rows("select query, demand_index from product_trends final")}
-    products = [{**p, "demand_index": trends.get(p["query"])} for p in products]
+    shops = json.loads(SHOPS.read_text())["counts"]
+    products = [
+        {**p, "demand_index": trends.get(p["query"]),
+         "crowding": criteria.crowding(shops.get(p["query"]), shops[ANCHOR], trends.get(p["query"]))}
+        for p in products
+    ]
     done = 0
     for start in range(0, len(products), BATCH):
         batch = products[start:start + BATCH]
