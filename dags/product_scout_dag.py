@@ -1,7 +1,7 @@
 # Hand-written DAG (NOT sent-gen) -- the daily product scout.
 #
 #   crawl_products (05:00 ICT, generated) -> Kafka -> products_sink -> MinIO
-#   this DAG (06:30 ICT): dbt build -> DeepSeek scoring -> Telegram report
+#   this DAG (06:30 ICT): dbt build -> Google Trends -> DeepSeek scoring -> Telegram
 #
 # 90 minutes after the crawl starts: the first crawl copies ~800 images and
 # takes about 15 minutes, later ones a few. Code: product_scout/.
@@ -80,6 +80,15 @@ with DAG(
                  k8s.V1SecretKeySelector(name="minio-credentials", key="secretKey")),
         ],
     )
+    # Succeeds also when Google refuses: scoring then uses the last known demand.
+    trends = KubernetesPodOperator(
+        task_id="refresh_trends",
+        name="product-scout-trends",
+        arguments=["trends"],
+        execution_timeout=timedelta(minutes=15),
+        env_vars=CLICKHOUSE,
+        **SCOUT,
+    )
     score = KubernetesPodOperator(
         task_id="score_products",
         name="product-scout-score",
@@ -109,4 +118,4 @@ with DAG(
         ],
         **SCOUT,
     )
-    dbt_build >> score >> report
+    dbt_build >> trends >> score >> report

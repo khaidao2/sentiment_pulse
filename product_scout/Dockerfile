@@ -9,7 +9,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Explicit allowlist; tests/test_scout.py fails when a module is missing here.
-COPY criteria.py message.py clients.py run.py ./
+COPY criteria.py message.py clients.py trends.py run.py ./
 
 RUN useradd --create-home scout && chown -R scout /app
 USER scout

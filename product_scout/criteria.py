@@ -1,6 +1,7 @@
 """What makes a product worth reporting. Pure: no I/O.
 
 The model ESTIMATES (selling price, weight, 0-10 ratings); this module decides.
+Demand is measured with Google Trends; the model's rating is only the fallback.
 Margin is computed here from the listed cost, so the same estimates always give
 the same verdict and a threshold change needs no new model call.
 """
@@ -8,9 +9,14 @@ the same verdict and a threshold change needs no new model call.
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Iterable, Mapping
 
 from pydantic import BaseModel, Field, ValidationError
+
+# Part of model_version. Change it with any rule below, so stored verdicts made
+# under the old rules are not reported and those products are scored again.
+VERSION = "trends-1"
 
 SHIPPING_USD_PER_KG = 12.0   # small-parcel air freight, China to buyer
 PAYMENT_FEE = 0.03           # card processing, share of the selling price
@@ -20,7 +26,8 @@ MAX_WEIGHT_G = 500
 MIN_PROBLEM = 7
 MIN_EVERGREEN = 7
 MIN_UPSELL = 6
-MIN_DEMAND = 6
+MIN_DEMAND = 6          # by Google Trends: DEMAND_PASS_INDEX or more
+DEMAND_PASS_INDEX = 25  # search interest, % of "posture corrector" (see trends.py)
 MAX_SATURATION = 6
 
 SYSTEM = """You are a sceptical product analyst for a small online shop that sells to consumers \
@@ -89,28 +96,40 @@ def parse_reply(reply: str, count: int) -> dict[int, Estimate]:
     return out
 
 
+def demand_rating(index: float) -> int:
+    """Google Trends index -> 0-10. Logarithmic, because categories differ by
+    a factor of 300: DEMAND_PASS_INDEX is 6, and ten times that is 9."""
+    if index <= 0:
+        return 0
+    return max(0, min(10, math.floor(MIN_DEMAND + 3 * math.log10(index / DEMAND_PASS_INDEX))))
+
+
 def assess(product: Mapping, estimate: Estimate) -> dict:
     """One product_scores row: the estimates, the margin and the failed criteria."""
     weight = product["weight_g"] or estimate.weight_g
     cost = product["price_max_usd"]
     landed = cost + weight / 1000 * SHIPPING_USD_PER_KG
     margin = 1 - PAYMENT_FEE - landed / estimate.retail_usd
+    index = product["demand_index"]
+    demand = estimate.demand if index is None else demand_rating(index)
     failed = [name for name, ok in (
         ("problem", estimate.problem >= MIN_PROBLEM),
         ("margin", margin >= MIN_MARGIN),
         ("lightweight", weight <= MAX_WEIGHT_G),
         ("evergreen", estimate.evergreen >= MIN_EVERGREEN),
         ("upsell", estimate.upsell >= MIN_UPSELL),
-        ("demand", estimate.demand >= MIN_DEMAND),
+        ("demand", demand >= MIN_DEMAND),
         ("saturation", estimate.saturation <= MAX_SATURATION),
     ) if not ok]
     score = (
-        2 * estimate.problem + 2 * estimate.demand + 2 * (10 - estimate.saturation)
+        2 * estimate.problem + 2 * demand + 2 * (10 - estimate.saturation)
         + estimate.evergreen + estimate.upsell + 2 * 10 * max(0.0, min(margin, 1.0))
     )
     return {
         "product_id": product["product_id"],
         **estimate.model_dump(exclude={"id", "weight_g"}),
+        "demand": demand,
+        "demand_index": index,   # null: demand is the model's guess
         "weight_g": weight,
         "cost_usd": cost,
         "landed_usd": round(landed, 2),
