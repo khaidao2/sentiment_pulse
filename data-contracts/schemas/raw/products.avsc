@@ -1,0 +1,23 @@
+{
+  "type": "record",
+  "name": "WholesaleProduct",
+  "namespace": "com.sentpul.products",
+  "doc": "One wholesale product seen on one crawl of gooddiy.com or made-in-china.com.",
+  "fields": [
+    {"name": "product_id", "type": "string", "doc": "SHA-256 hex digest of the canonical product URL. Stable across crawls."},
+    {"name": "source", "type": "string", "doc": "Origin site slug: 'gooddiy' or 'madeinchina'."},
+    {"name": "query", "type": "string", "doc": "The collection handle or search keyword that found the product."},
+    {"name": "url", "type": "string", "doc": "Canonical product URL, without query string or fragment."},
+    {"name": "title", "type": "string", "doc": "Product name as listed."},
+    {"name": "price_min_usd", "type": ["null", "double"], "default": null, "doc": "Lowest listed unit price (large orders)."},
+    {"name": "price_max_usd", "type": ["null", "double"], "default": null, "doc": "Highest listed unit price (small orders)."},
+    {"name": "moq", "type": ["null", "int"], "default": null, "doc": "Minimum order quantity. Null when the listing does not state one."},
+    {"name": "moq_unit", "type": ["null", "string"], "default": null, "doc": "Unit of moq, e.g. 'Pieces', 'Sets'."},
+    {"name": "supplier", "type": ["null", "string"], "default": null, "doc": "Supplier or vendor name."},
+    {"name": "weight_g", "type": ["null", "int"], "default": null, "doc": "Unit weight in grams when the site publishes it. Null otherwise."},
+    {"name": "available", "type": ["null", "boolean"], "default": null, "doc": "In stock. Null when the site does not say."},
+    {"name": "image_url", "type": ["null", "string"], "default": null, "doc": "Main product image at the origin."},
+    {"name": "image_s3_uri", "type": ["null", "string"], "default": null, "doc": "s3:// link to our copy of image_url. Null when the copy failed; a later crawl fills it."},
+    {"name": "crawled_at", "type": "string", "doc": "ISO-8601 UTC timestamp of this observation."}
+  ]
+}

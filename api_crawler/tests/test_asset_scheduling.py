@@ -29,7 +29,7 @@ _CONTRACTS = _ROOT / "data-contracts" / "contracts"
 _DAGS = _ROOT / "dags"
 
 _JOB_PRODUCERS = {"itviec", "topcv", "indeed", "careerviet"}
-_NON_JOB_PRODUCERS = {"vnnews", "courses"}
+_NON_JOB_PRODUCERS = {"vnnews", "courses", "products"}
 
 
 def _write_producer_contract(tmp_path: Path, *, emits_asset: object = ...) -> Path:

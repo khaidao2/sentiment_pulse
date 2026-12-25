@@ -1,0 +1,4 @@
+# Runtime deps for the product scout image. ClickHouse and the model
+# are reached over HTTP with urllib, so the only third-party dependency is the
+# schema validator.
+pydantic>=2.7,<3
