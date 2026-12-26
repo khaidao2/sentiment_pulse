@@ -196,6 +196,13 @@ spec:
           imagePullPolicy: IfNotPresent
           command: ["odoo"]
           args: ["--config=/etc/odoo/odoo.conf"]
+          env:
+            # Stripe test-mode key (sk_test_/rk_test_), optional: without it Odoo still starts and
+            # a refund of an order that has a payment_reference is refused. A key that is present
+            # but not a test key fails every refund command, including orders without a reference.
+            - name: YTU_STRIPE_SECRET_KEY
+              valueFrom:
+                secretKeyRef: {name: odoo-stripe, key: secret-key, optional: true}
           ports:
             - containerPort: 8069
               name: http
