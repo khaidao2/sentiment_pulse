@@ -88,15 +88,3 @@ models:
         description: "ISO-8601 +07:00 timestamp when the article was crawled."
         data_tests:
           - not_null
-  - name: bronze_products
-    description: "Raw wholesale products (gooddiy, made-in-china) read in place from MinIO Parquet. One row per product per crawl."
-    columns:
-      - name: product_id
-        data_tests: [not_null]
-      - name: source
-        data_tests:
-          - not_null
-          - accepted_values:
-              values: ["gooddiy", "madeinchina"]
-      - name: crawled_at
-        data_tests: [not_null]

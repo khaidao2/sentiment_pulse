@@ -143,18 +143,6 @@ spec:
             python -m pytest api_crawler/tests/test_architecture.py -q
             --noconftest -p no:cacheprovider
 
-    - name: product_scout
-      owns: >-
-        The daily product scout: scores gold_product_candidates with DeepSeek
-        against seven fixed criteria and reports the best on Telegram.
-      paths:
-        - product_scout
-      invariants:
-        - text: >-
-            The model only estimates; margin and every pass/fail threshold are
-            computed in criteria.py.
-          check: python -m pytest product_scout/tests -q -p no:cacheprovider
-
     - name: data-contracts
       owns: >-
         The control plane: one YAML contract per source, the Avro schemas, and the
